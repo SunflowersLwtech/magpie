@@ -109,6 +109,10 @@ const groupUsage = `usage:
            provider/model[:effort]:fast sends the member in its vendor's fast mode: priority processing on a
            ChatGPT account (Codex's Fast) or an OpenAI key, Cursor's -fast model, Claude's fast mode on an
            Anthropic key for Opus 4.8 and 5; a model without one is refused (codex/gpt-6.1-sol:high:fast)
+           provider/<family>-latest is the newest model of that family the provider serves now, in the
+           member's place: workbuddy/glm-latest is glm-5.3 until WorkBuddy lists glm-5.4, then glm-5.4, with
+           no save; numbers hold it to a version (workbuddy/glm-5-latest stays on 5.x). A model the
+           provider lists by that id itself is that model
            a pattern puts in every model it matches, as magpie models lists them now and later: a glob, where
            * is any run of characters, / too, over the provider/model id in any case (openrouter/*:free,
            *-free, opencode-zen/*), or re:<regexp> matching the whole id, in any case too (re:openrouter/.*:(free|beta));
@@ -160,6 +164,7 @@ const groupUsage = `usage:
        magpie group add Fast models=codex/gpt-5.6-luna:low,deepseek/deepseek-v4-flash,glm/glm-5.3-flash:high
        magpie group set fast models+=gcloud/gemini-3.8-flash:medium
        magpie group add my-free-pool models='openrouter/*:free,opencode-zen/*-free' routing=order
+       magpie group add GLM models=zcode/glm-latest,workbuddy/glm-latest routing=order  # each one's newest GLM, as they list it
        magpie group set opus-anywhere routing=weight weight=claude/claude-opus-5-5=3
        magpie group set deepseek-anywhere routing=fast   # the provider that answered it fastest lately first
        magpie group set deepseek-anywhere routing=cheap  # the provider it costs least on now first (DeepSeek's off-peak hours)
@@ -368,6 +373,11 @@ func memberResolver(keep []string) func(string) (string, error) {
 			return hits[0], nil
 		default:
 			return "", fmt.Errorf("%s is served by %d providers; name one: %s", id, len(hits), strings.Join(hits, ", "))
+		}
+		if _, ok := provider.LatestModel(id); ok {
+			// "<provider>/<family>-latest" kept as typed: the newest of the
+			// family is found each time the group is read, not now
+			return id, nil
 		}
 		msg := fmt.Sprintf("magpie knows no model %q", id)
 		if near := closeMatches(id, ids, 6); len(near) > 0 {
@@ -1077,10 +1087,17 @@ func catalogByID() map[string]provider.Entry {
 // servedEntry is the served model a member names: one saved in another
 // case than its provider lists the model by is that model, as the gateway
 // takes it (provider's listedSpelling; @CHENGJIAHEGOXIS on X:
-// deepseek-agents/DeepSeek-V4-Pro read "not served").
+// deepseek-agents/DeepSeek-V4-Pro read "not served"), and a
+// "<provider>/<family>-latest" its provider's newest of the family
+// (provider.LatestModel).
 func servedEntry(names map[string]provider.Entry, model string) (provider.Entry, bool) {
 	if e, ok := names[model]; ok {
 		return e, true
+	}
+	if id, ok := provider.LatestModel(model); ok {
+		if e, ok := names[id]; ok {
+			return e, true
+		}
 	}
 	pid, _, _ := strings.Cut(model, "/")
 	found := "" // the first spelling, so two of one model read the same each time

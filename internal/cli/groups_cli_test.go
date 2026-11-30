@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -404,6 +405,61 @@ func TestGroupsMemberInAnotherCaseIsServed(t *testing.T) {
 	}
 	if !strings.Contains(out, "only-a") || strings.Contains(out, "not served") {
 		t.Errorf("magpie group ds:\n%s", out)
+	}
+}
+
+// A member "<provider>/<family>-latest" is served as the newest model of
+// the family its provider serves, as the gateway sends it, and `magpie
+// group <id>` names that model; one no model of its provider is read
+// "not served" as before.
+func TestGroupsLatestMemberIsServed(t *testing.T) {
+	groupsHome(t)
+	if err := provider.Save(provider.Provider{ID: "z", Name: "Z", Key: "kz", Models: []string{"glm-5.3", "glm-5.4", "glm-5.3-flash"}, Chat: "http://127.0.0.1:1/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{ID: "glm", Name: "GLM", Members: []string{"z/glm-latest"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := stdoutOf(t, groups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "not served") || strings.Contains(out, "no member ready") {
+		t.Errorf("magpie groups:\n%s", out)
+	}
+	out, err = stdoutOf(t, func() error { return groupCmd([]string{"group", "glm"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "glm-5.4") || strings.Contains(out, "glm-5.3") || strings.Contains(out, "not served") {
+		t.Errorf("magpie group glm:\n%s", out)
+	}
+
+	if err := provider.SaveGroup(provider.Group{ID: "glm", Name: "GLM", Members: []string{"z/kimi-latest"}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = stdoutOf(t, groups); err != nil || !strings.Contains(out, "z/kimi-latest (not served") {
+		t.Errorf("a -latest of no model served (%v):\n%s", err, out)
+	}
+}
+
+// `magpie group add` keeps a "-latest" member as typed, so the group goes
+// on following the family, and refuses one no model of its provider is,
+// as it refuses a model id no provider serves.
+func TestGroupAddKeepsLatestMember(t *testing.T) {
+	groupsHome(t)
+	if err := provider.Save(provider.Provider{ID: "z", Name: "Z", Key: "kz", Models: []string{"glm-5.3", "glm-5.4"}, Chat: "http://127.0.0.1:1/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := addGroup("GLM", []string{"models=a/m,z/glm-latest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a/m", "z/glm-latest"}; !slices.Equal(g.Members, want) {
+		t.Errorf("members %v, want %v", g.Members, want)
+	}
+	if _, err := addGroup("Typo", []string{"models=z/kimi-latest"}); err == nil || !strings.Contains(err.Error(), "knows no model") {
+		t.Errorf("z/kimi-latest, of no model z serves: %v", err)
 	}
 }
 

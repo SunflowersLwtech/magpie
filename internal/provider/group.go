@@ -2486,8 +2486,19 @@ func memberGroupsIn(entries []Entry) map[string][]string {
 				continue
 			}
 			m, _ := memberEffortIn(entries, id)
-			if !slices.Contains(out[m], GroupPrefix+g.ID) {
-				out[m] = append(out[m], GroupPrefix+g.ID)
+			ids := []string{m}
+			// a "-latest" member is in the group as the model it is sent
+			// to as well (latestIn): a request for that model its own
+			// accounts can't take goes on to the group (GroupsAfter)
+			if pid, model, ok := strings.Cut(m, "/"); ok {
+				if i := latestIn(entries, pid, model); i >= 0 {
+					ids = append(ids, entries[i].ID)
+				}
+			}
+			for _, k := range ids {
+				if !slices.Contains(out[k], GroupPrefix+g.ID) {
+					out[k] = append(out[k], GroupPrefix+g.ID)
+				}
 			}
 		}
 	}

@@ -177,6 +177,75 @@ func BestInFamily(ms []Model) []Model {
 	return out
 }
 
+// Latest is an id whose last word is "latest" read as an alias of the
+// newest model of its family, as a vendor's own are (Anthropic's
+// claude-3-5-sonnet-latest, Mistral's mistral-large-latest, Google's
+// gemini-pro-latest): the family it names (FamilyOf, "latest" left out)
+// at the version numbers it gives, so glm-5-latest is the newest GLM-5.x
+// and glm-latest the newest GLM of any version.
+type Latest struct {
+	fam Family
+	// the words of fam.Name: each is in the id of every model of the
+	// family, so a model whose id lacks one is passed over unread
+	words []string
+}
+
+// LatestOf reads id as an alias of its family's newest model. ok is false
+// for an id whose last word isn't "latest", one with no family before it
+// ("latest", "5-latest") and one that names a dated snapshot.
+func LatestOf(id string) (Latest, bool) {
+	s := strings.ToLower(strings.TrimSpace(id))
+	if !strings.HasSuffix(s, "latest") {
+		return Latest{}, false
+	}
+	words := familySep.Split(s, -1)
+	if len(words) < 2 || words[len(words)-1] != "latest" {
+		return Latest{}, false
+	}
+	f := FamilyOf(s)
+	if f.Name == s || f.Snapshot != "" {
+		return Latest{}, false // all numbers, or one dated snapshot
+	}
+	return Latest{fam: f, words: slices.DeleteFunc(familySep.Split(f.Name, -1), func(w string) bool { return w == "" })}, true
+}
+
+// Takes reports whether the alias may name the model id: one of its
+// family, its version starting with the numbers the alias gives.
+func (l Latest) Takes(id string) bool {
+	_, ok := l.takes(id)
+	return ok
+}
+
+func (l Latest) takes(id string) (Family, bool) {
+	s := strings.ToLower(id)
+	for _, w := range l.words {
+		if !strings.Contains(s, w) {
+			return Family{}, false
+		}
+	}
+	f := FamilyOf(s)
+	if f.Name != l.fam.Name || len(f.Version) < len(l.fam.Version) || !slices.Equal(f.Version[:len(l.fam.Version)], l.fam.Version) {
+		return Family{}, false
+	}
+	return f, true
+}
+
+// Newest is the index of the model of ms the alias names: of those it
+// takes, the newest (newerInFamily: the higher version, at one version a
+// release over its preview, the alias over a dated snapshot, then the
+// later release), the first listed on a tie. -1 when it takes none.
+func (l Latest) Newest(ms []Model) int {
+	best := -1
+	var bf Family
+	for i, m := range ms {
+		f, ok := l.takes(m.ID)
+		if ok && (best < 0 || newerInFamily(m, ms[best], f, bf)) {
+			best, bf = i, f
+		}
+	}
+	return best
+}
+
 // NamedFree says one of names says free as a word of its own (OpenRouter's
 // "deepseek/deepseek-r1:free", "openrouter/free", OpenCode Zen's
 // "-free" ones), not inside another ("freedom"): what the editor's FREE

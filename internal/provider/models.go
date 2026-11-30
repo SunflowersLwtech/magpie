@@ -4349,6 +4349,11 @@ func resolveIn(entries []Entry, id string) (Provider, string, bool) {
 		}
 	}
 	if pid, model, ok := strings.Cut(id, "/"); ok {
+		// "<provider>/<family>-latest" the provider doesn't list by that
+		// id: its newest model of the family (latestIn)
+		if i := latestIn(entries, pid, model); i >= 0 {
+			return *entries[i].Provider, entries[i].Model, true
+		}
 		// the providers a request holds (All): an agent's value of a
 		// model not listed lands here
 		if p := lookIn(sharedAll(), pid); p != nil && p.On() && !p.ServesNone() {
@@ -4374,6 +4379,53 @@ func resolveIn(entries []Entry, id string) (Provider, string, bool) {
 		return found[0], id, true
 	}
 	return Provider{}, "", false
+}
+
+// latestIn is the index in entries of provider pid's model that model
+// names when its last word is "latest" (catalog.LatestOf): the newest of
+// its family pid serves now, at the version numbers it gives. A routing
+// group's member workbuddy/glm-latest is WorkBuddy's glm-5.3 until its
+// list has glm-5.4 beside it, then glm-5.4, with the group not saved
+// again and in the member's place. -1 for any other id, and when pid
+// serves none of the family. A model pid lists by that very id — its own
+// -latest, a decision model (typesafe/jev-latest), one the user left
+// unticked — is that model, never another.
+func latestIn(entries []Entry, pid, model string) int {
+	l, ok := catalog.LatestOf(model)
+	if !ok {
+		return -1
+	}
+	for _, p := range heldOf("listed", func() map[string][]*Provider { return keptOf("listed", listedBy) })[model] {
+		if p.ID == pid {
+			return -1
+		}
+	}
+	var ms []catalog.Model
+	var at []int
+	for i := range entries {
+		if e := &entries[i]; e.Group == "" && e.Provider != nil && e.Provider.ID == pid && l.Takes(e.Model) {
+			ms, at = append(ms, catalog.Model{ID: e.Model, Released: e.Released}), append(at, i)
+		}
+	}
+	if j := l.Newest(ms); j >= 0 {
+		return at[j]
+	}
+	return -1
+}
+
+// LatestModel is the model "<provider>/<family>-latest" names now, as
+// "provider/model" (latestIn), and whether it names one: a routing
+// group's member so typed is shown as the model it is sent to.
+func LatestModel(id string) (string, bool) {
+	pid, model, ok := strings.Cut(strings.TrimSpace(id), "/")
+	if _, latest := catalog.LatestOf(model); !ok || !latest {
+		return "", false // no catalog read for any other member
+	}
+	entries := providerEntries()
+	if i := latestIn(entries, pid, model); i >= 0 {
+		return entries[i].ID, true
+	}
+	return "", false
 }
 
 // listedBy is the providers on that list each model, in order, each once.
