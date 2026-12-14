@@ -4993,7 +4993,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// vendor's (Muse Spark's "rs_…:rs_…"), to an upstream that checks
 		// them (echo_ts)
 		if validatesItemIDs(p) || !s.fits(p.ID, itemIDsRefused(model), proto) {
-			body = plainItemIDs(body)
+			// and a call's call_id over the 64 OpenAI's schema takes,
+			// another provider's in the history, bound as the ChatGPT
+			// backend's are (boundCallIDs): a call and its output alike
+			body = plainItemIDs(boundCallIDs(body))
 		}
 		// xAI's API turns away a tool_choice with no tools beside it ("A
 		// tool_choice was set on the request but no tools were specified"),
@@ -5340,12 +5343,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				continue
 			}
 		}
-		if len(fs) == 0 && len(ms) == 0 && proto == provider.Responses && itemIDRefusal.Match(b) {
+		if len(fs) == 0 && len(ms) == 0 && proto == provider.Responses && (itemIDRefusal.Match(b) || callIDRefusal.Match(b)) {
 			// and an input item's id with a character OpenAI's don't
-			// have, which a relay in front of OpenAI turns away as it
-			// does (echo_ts): asked once more with ids it takes, and so
-			// from then on
-			if nb := plainItemIDs(body); !bytes.Equal(nb, body) {
+			// have, or a call_id longer than it takes, which a relay in
+			// front of OpenAI turns away as it does (echo_ts): asked once
+			// more with ids it takes, and so from then on
+			if nb := plainItemIDs(boundCallIDs(body)); !bytes.Equal(nb, body) {
 				refused = append(refused, itemIDsRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
@@ -5501,7 +5504,8 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	u.RequestID = requestID(res.Header)
 	if res.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		msg := p.Explain(p.Name+": "+provider.APIError(b, res.Status), res.StatusCode, b)
+		// a call id magpie cut down named as the client sent it (boundCallIDs)
+		msg := p.Explain(p.Name+": "+provider.UnboundCallIDsIn(provider.APIError(b, res.Status)), res.StatusCode, b)
 		if wrongEndpoint(res.StatusCode, b) {
 			s.markUnfit(p.ID, model, proto)
 			if len(s.usable(p, model)) > 0 {
@@ -6227,6 +6231,20 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// been tried with it
 			body = withoutLoneToolChoice(body)
 		}
+		if to == provider.Responses && (validatesItemIDs(p) || !s.fits(p.ID, itemIDsRefused(model), to)) {
+			// a call's call_id longer than the 64 OpenAI's schema takes,
+			// which Copilot, OpenAI and the relays in front of them turn
+			// the whole request away over ("Invalid 'input[2].call_id':
+			// string too long", Copilot 2026-11-12: a Claude Code
+			// session's compaction failed on it, and the session was
+			// stuck): another provider's in the history. Bound as
+			// provider.BoundCallID has it, a call and its output alike,
+			// every turn, for an upstream known to check (validatesItemIDs)
+			// or that refused one before; another Responses upstream may
+			// carry state in a long call_id (upstream b3cd16865: a Gemini
+			// relay's thought signature), which goes back as it came
+			body = boundCallIDs(body)
+		}
 		if to == provider.Chat && req.WebSearch && p.IsRemoteMagpie() {
 			// the other magpie searches for it (search_remote.go)
 			body = withFields(body, map[string]any{"web_search_options": map[string]any{}})
@@ -6323,6 +6341,18 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			s.markUnfit(p.ID, offRefused(model), to)
 			req = thinkingBackOn(p, model, req)
 			continue
+		}
+		if to == provider.Responses && badRequest(res.StatusCode) && callIDRefusal.Match(b) && s.fits(p.ID, itemIDsRefused(model), to) {
+			// a call_id over the 64 turned away by an upstream magpie
+			// couldn't tell checks them (a relay in front of OpenAI):
+			// asked again with call ids bound, and so from then on. One
+			// with no call_id to bind is not asked again, nor one refused
+			// so after the mark: the body is built anew each time round,
+			// and asked again unmended it would go round for good
+			if nb := boundCallIDs(body); !bytes.Equal(nb, body) {
+				s.markUnfit(p.ID, itemIDsRefused(model), to)
+				continue
+			}
 		}
 		if res.StatusCode == http.StatusBadRequest && thinkingNeededRefusal.Match(b) && s.fits(p.ID, thinkingNeeded(model), to) {
 			if _, off := withThinkingEnabled(body); to == provider.Anthropic && off || to != provider.Anthropic && (req.ThinkOff || req.Effort == "" || offEffort(req.Effort)) {
@@ -7043,7 +7073,8 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	u.RequestID = requestID(res.Header)
 	if res.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		msg := p.Explain(p.Name+": "+provider.APIError(b, res.Status), res.StatusCode, b)
+		// a call id magpie cut down named as the client sent it (boundCallIDs)
+		msg := p.Explain(p.Name+": "+provider.UnboundCallIDsIn(provider.APIError(b, res.Status)), res.StatusCode, b)
 		if wrongEndpoint(res.StatusCode, b) {
 			msg += wrongAPINote(p, model, res, b)
 		}
@@ -7349,11 +7380,25 @@ func build(proto provider.Protocol, r *Request, model, host string, rejectTemp b
 // reasoning apart, so a <think> at the head of its text is the model's
 // words, not a block of thinking to take out (Qoder's, #2634).
 func decoderFor(p provider.Provider, proto provider.Protocol) func(data string, emit func(Event)) error {
+	dec := decoder(proto)
 	if proto == provider.Chat && p.IsPlugin() {
 		d := &chatDecoder{past: true}
-		return d.decode
+		dec = d.decode
 	}
-	return decoder(proto)
+	if proto != provider.Chat && proto != provider.Responses {
+		return dec
+	}
+	// a call the reply names by an id magpie cut down for it
+	// (provider.BoundCallID: a call_id over the 64 OpenAI's schema takes)
+	// is told to the client by the id the client sent
+	return func(data string, emit func(Event)) error {
+		return dec(data, func(ev Event) {
+			if ev.Kind == KToolStart {
+				ev.ID = provider.UnboundCallID(ev.ID)
+			}
+			emit(ev)
+		})
+	}
 }
 
 func decoder(proto provider.Protocol) func(data string, emit func(Event)) error {

@@ -70,3 +70,16 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   message, else its text (300 characters at most, secrets scrubbed,
   `probelog.NoteResponse`), and the caller still reads the whole body.
   The gateway's own rows already kept the vendor's words.
+- **A tool call id over 64 characters is bound for every upstream that
+  checks it, and comes back as the client's.** Copilot refused a Claude
+  Code session's compaction on 2026-11-12 ("Invalid 'input[2].call_id':
+  string too long … length 71"), and the session was stuck. Only the
+  ChatGPT backend paths bound call ids. Now a call id over 64 goes as its
+  sha256 hex (`provider.BoundCallID`), the call and its result alike, to a
+  Chat upstream, to a Responses upstream known to check ids (OpenAI,
+  Azure, Codex, Copilot), and to any Responses upstream after it refuses
+  one (asked again once, bound from then on); other Responses upstreams
+  get the ids as they came. magpie keeps the last 8,192 ids it cut down, so
+  a reply or an error naming a bound id names the client's own
+  (`provider.UnboundCallID`). Ported from upstream f88664839 and
+  b3cd16865.

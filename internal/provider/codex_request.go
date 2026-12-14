@@ -400,7 +400,64 @@ func BoundCallID(id string) string {
 		return id
 	}
 	sum := sha256.Sum256([]byte(strings.TrimSpace(id)))
-	return hex.EncodeToString(sum[:])
+	b := hex.EncodeToString(sum[:])
+	boundIDs.note(b, id)
+	return b
+}
+
+// boundIDs is the ids BoundCallID cut down, by what it made of them, so an
+// upstream's reply or error naming one tells the client the id it sent
+// (UnboundCallID): the last boundMost of them, the oldest let go first.
+var boundIDs = &boundCallIDs{of: map[string]string{}}
+
+// boundMost bounds boundIDs: a session's calls are a few hundred; a long
+// id is ~90 bytes and its hash 64, so the most is about 1.3MB.
+const boundMost = 8192
+
+type boundCallIDs struct {
+	sync.Mutex
+	of    map[string]string // the hash → the id it was made of
+	order []string          // the hashes, oldest first
+}
+
+func (m *boundCallIDs) note(bound, id string) {
+	m.Lock()
+	defer m.Unlock()
+	if _, ok := m.of[bound]; !ok {
+		m.order = append(m.order, bound)
+		if len(m.order) > boundMost {
+			delete(m.of, m.order[0])
+			m.order = m.order[1:]
+		}
+	}
+	m.of[bound] = id
+}
+
+// UnboundCallID is the id BoundCallID cut down to id, or id as it is when
+// it cut none down to it (or has let it go since).
+func UnboundCallID(id string) string {
+	if len(id) != 64 {
+		return id
+	}
+	boundIDs.Lock()
+	defer boundIDs.Unlock()
+	if was, ok := boundIDs.of[id]; ok {
+		return was
+	}
+	return id
+}
+
+// boundHex is a run of hex as long as BoundCallID's hash.
+var boundHex = regexp.MustCompile(`[0-9a-f]{64}`)
+
+// UnboundCallIDsIn is text, an upstream's error, with each id BoundCallID
+// cut down that it names put back as the client sent it ("No tool output
+// found for function call <hash>").
+func UnboundCallIDsIn(text string) string {
+	if len(text) < 64 {
+		return text
+	}
+	return boundHex.ReplaceAllStringFunc(text, UnboundCallID)
 }
 
 // codexInput makes input items fit a request that keeps nothing: no
