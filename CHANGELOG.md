@@ -1,0 +1,21 @@
+# Changelog (SunflowersLwtech/magpie)
+
+What this fork carries on top of upstream v0.1.2421, the line its gateway
+runs (`seat-reset-always-2421`). Each entry names the code and the tests
+that hold it; [docs/subsystems/gateway-routing.md](docs/subsystems/gateway-routing.md)
+has the whole behavior.
+
+## Error classification
+
+How the gateway reads a vendor's refusal, and what it tells the agent.
+
+- **An account its vendor says is gone rests six hours, and someone is
+  told.** Anthropic's 403 "Your organization has disabled Claude
+  subscription access for Claude Code" (`oauth_org_not_allowed`) was an
+  unknown failure: a backoff of 1 to 10 minutes, then back in the order.
+  It is now `gone` (`failGone`, `goneSaid` in `internal/gateway/gone.go`):
+  the account rests 6 hours, the last one left included, it isn't asked
+  while any other candidate is left (`probeOne`), and one push goes to the
+  ntfy topic in `MAGPIE_ALERT_NTFY_URL` (bearer `MAGPIE_ALERT_NTFY_TOKEN`)
+  per spell, at most 10 an hour. An answer, or Try now on the Routing page,
+  ends the rest and the spell.

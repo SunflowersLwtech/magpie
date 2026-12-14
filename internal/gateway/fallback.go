@@ -1024,6 +1024,17 @@ func probeOne(cs []candidate) []candidate {
 	if len(cs) < 2 {
 		return cs
 	}
+	// one resting as gone (failGone) isn't asked while another is left,
+	// resting or not: it is no nearer to answering as its rest ends,
+	// where another's quota or backoff is. Before, the account was the
+	// one back soonest whenever the others' windows were further off, and
+	// was asked at the end of every backoff it had
+	if alive := slices.DeleteFunc(slices.Clone(cs), goneResting); len(alive) > 0 && len(alive) < len(cs) {
+		cs = alive
+		if len(cs) < 2 {
+			return cs
+		}
+	}
 	soonest := -1
 	var until time.Time
 	rests := 0

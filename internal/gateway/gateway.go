@@ -4136,9 +4136,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// (offline.go): told so, and it doesn't rest
 				try.Fail = failOffline
 			}
-			if try.Fail == failVerify && !held || strictAlone {
+			if (try.Fail == failVerify || try.Fail == failGone) && !held || strictAlone {
 				// the last one left rests too, for the app to show and the
-				// next requests to be held
+				// next requests to be held; one gone (failGone), so the
+				// next requests ask the others first and someone is told
 				rest := s.restAfter(c, call.Status, hw.header, []byte(call.Error))
 				try.Rest = &rest
 			}
