@@ -2680,10 +2680,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	roomFor, roomCap := "", 0
 	// the key or subscription account the last try went to (#557)
 	providerKeyID, providerKeyName, providerAccount := "", "", ""
-	var other *Try                    // the first failure that wasn't an allowance run out
+	var other *Try                    // the first failure that wasn't an allowance run out, nor an account gone
 	var forbade []forbidden           // the plain 403s rested so far (forbiddenAlike)
 	autoReset := resetFirst != nil    // a Codex or Claude reset looked at, once a request
 	creditsAsked := map[string]bool{} // Codex accounts asked again onto their credits, once each (creditsAgain)
+	// what a gone account's refusal doesn't cover when it is the last one
+	// left (overGone): the first try out of its allowance that said when
+	// it is back, the first the safety filter refused, and the first out
+	// of its allowance at all
+	var spentBack, refusedFirst, spentFirst *Try
 	// the subscription/model pairs an account refused as a model it doesn't
 	// serve, for the accounts whose own list lacks it to be asked next
 	// (unlistedNext); none for a request pinned to an account, a
@@ -3438,6 +3443,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// this one isn't set aside, as nothing is wrong with it, and
 			// what the refusal cost is logged on its own
 			try.Fail = failRefused
+			if refusedFirst == nil {
+				refusedFirst = &Try{Status: refusedStatus, Error: call.Error}
+			}
 			s.trace.update(tr, func(t *Route) {
 				t.Tries[len(t.Tries)-1] = try
 				if call.To != "" {
@@ -3833,11 +3841,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			continue
 		}
 		if !last && hw.failed() {
-			if f := failure(hw.code(), hw.errBody()); other == nil && f != failQuota && f != failCredit {
+			if f := failure(hw.code(), hw.errBody()); other == nil && f != failQuota && f != failCredit && f != failGone {
 				other = &Try{Status: call.Status, Error: call.Error}
 			}
 			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
 			try.Fail, try.Rest = rest.Why, &rest
+			noteSpent(&spentFirst, &spentBack, call.Status, call.Error, rest, hw.errBody())
 			at := -1
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1], at = try, len(t.Tries)-1 })
 			if plain403 {
@@ -4013,6 +4022,27 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if wait := time.Until(heldBack); wait > 0 {
 				w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 			}
+		}
+		if told := overGone(spentBack, refusedFirst, other, spentFirst); told != nil && !hw.passing && hw.failed() && !hw.refused && failureOf(c, hw.code(), hw.errBody()) == failGone {
+			// the last one left is gone, and one before it said more: the
+			// agent is told that one's error — out of its allowance with
+			// when it is back, then a refusal, then any other failure — not
+			// the gone account's refusal (12-01 → 12-12: a Team seat's 429
+			// "resets Dec 5, 6am" went to Claude Code as the dead account's
+			// 403, which it shows as "Please run /login"). It rests as the
+			// last one left gone does
+			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
+			try.Fail, try.Rest, try.Earlier = rest.Why, &rest, true
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			call.Status, call.Error = told.Status, told.Error
+			if call.Status == http.StatusTooManyRequests && !kept.sent {
+				// when magpie asks again, the first of those it rested back
+				if back, ok := soonestBack(cands[:i+1]); ok && time.Until(back) > 0 {
+					w.Header().Set("Retry-After", strconv.Itoa(int((time.Until(back)+time.Second-1)/time.Second)))
+				}
+			}
+			failTo(w, kept, from, call.Status, call.Error)
+			break
 		}
 		if hw.refused && !hw.passing && from == provider.Anthropic && hw.handBack() {
 			// nobody is left, and the agent speaks Anthropic's Messages:

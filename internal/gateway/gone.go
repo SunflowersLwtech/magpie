@@ -20,6 +20,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -221,6 +222,52 @@ func pushAlert(url, token, title, message string) error {
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
 		return fmt.Errorf("%s answered %s", cmp.Or(req.URL.Host, "the push"), res.Status)
+	}
+	return nil
+}
+
+// backSaid says a try out of its allowance, or rate limited, said when it
+// is back: its rest is until a time the vendor named or the window it
+// filled renews, or its words name one, as Claude Code's do ("You've hit
+// your session limit · resets 8:50pm (Asia/Shanghai)", "… · resets Dec 5,
+// 6am").
+func backSaid(r Rest, body []byte) bool {
+	switch r.By {
+	case "resets", "window", "retry-after":
+		return true
+	}
+	return backWords.Match(wordsOf(body))
+}
+
+// backWords: a refusal's words naming when it resets.
+var backWords = regexp.MustCompile(`(?i)\bresets? (?:at |in |on )?(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|tomorrow)`)
+
+// noteSpent keeps a try that failed with status and msg, and rested r, as
+// the first out of its allowance, and the first of those that said when
+// it is back.
+func noteSpent(first, back **Try, status int, msg string, r Rest, body []byte) {
+	if r.Why != failQuota && r.Why != failCredit && r.Why != failRate {
+		return
+	}
+	t := &Try{Status: status, Error: msg}
+	if *first == nil {
+		*first = t
+	}
+	if *back == nil && backSaid(r, body) {
+		*back = t
+	}
+}
+
+// overGone is what the agent is told in place of a gone account's refusal
+// when it was the last one left: the first try out of its allowance that
+// said when it is back, else the first refusal, else the first other
+// failure, else the first out of its allowance; nil when every one before
+// it was gone too.
+func overGone(spentBack, refused, other, spent *Try) *Try {
+	for _, t := range []*Try{spentBack, refused, other, spent} {
+		if t != nil {
+			return t
+		}
 	}
 	return nil
 }

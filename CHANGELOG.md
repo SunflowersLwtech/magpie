@@ -19,3 +19,11 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   ntfy topic in `MAGPIE_ALERT_NTFY_URL` (bearer `MAGPIE_ALERT_NTFY_TOKEN`)
   per spell, at most 10 an hour. An answer, or Try now on the Routing page,
   ends the rest and the spell.
+- **A gone account's error no longer covers the others'.** When every
+  try failed and the last one left was gone, the agent got the gone
+  account's 403 ("Please run /login" in Claude Code) though a seat before
+  it had said "You've hit your weekly limit · resets Dec 5, 6am". The
+  agent is now told, in this order, an earlier try out of its allowance
+  that said when it is back (with Retry-After), an earlier refusal, any
+  other earlier failure, or any earlier try out of its allowance; the gone
+  account's own words only when every try was gone (`overGone`).
