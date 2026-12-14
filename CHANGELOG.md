@@ -36,3 +36,14 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   the agent at once (`refusalAsksAgain`); Settings › Replies › *Ask again
   after a refusal* still sets 1, 2, 3 or *All* (saved as -1). Upstream asks
   every one left when it is unset.
+- **A Claude Code reply that ends before its stop is a failure, not a
+  200.** When Claude Code went in the middle of a reply (crashed, killed,
+  out of processes), the bridge ended the stream as if whole, so a tool
+  call whose input was still streaming reached the agent as the call
+  with input `{}` (three times on 2026-11-12), and a whole reply was a
+  200 with the half or nothing. Now (`relay` in
+  `internal/gateway/claude_subscription.go`): nothing of the answer yet
+  is a 502 "ended without an answer" another account can take; a stream
+  that had begun ends in an error event ("cut short: it ended before its
+  stop"), and the try counts as failed; a whole reply is a 502. A Claude
+  Code that can't start or aborts before its input stays a 502.
