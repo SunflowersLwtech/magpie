@@ -3624,12 +3624,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		if !last && hw.failed() && failureOf(c, hw.code(), hw.errBody()) == failAuth {
 			// the account's sign-in is gone, refused by Anthropic: no rest
-			// brings it back, so none is told; it is passed over until it
-			// is signed in again (provider/claude_auth.go), and the next
-			// one is asked
-			if other == nil {
-				other = &Try{Status: call.Status, Error: call.Error}
-			}
+			// brings it back; it is passed over until it is signed in again
+			// (provider/claude_auth.go), and the next one is asked. Someone
+			// is told once (authAlert). Its error isn't the one told while
+			// another try said more (overGone), as a gone account's isn't:
+			// 4,763 of the gateway's answers were this 502, which Claude
+			// Code shows as "usually temporary"
+			authAlert(c, hw.code(), provider.APIError(hw.errBody(), http.StatusText(hw.code())))
 			try.Fail = failAuth
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			skipped = append(skipped, c.label()+": "+call.Error)
@@ -4023,7 +4024,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 			}
 		}
-		if told := overGone(spentBack, refusedFirst, other, spentFirst); told != nil && !hw.passing && hw.failed() && !hw.refused && failureOf(c, hw.code(), hw.errBody()) == failGone {
+		if told := overGone(spentBack, refusedFirst, other, spentFirst); told != nil && !hw.passing && hw.failed() && !hw.refused && goneOrSignedOut(failureOf(c, hw.code(), hw.errBody())) {
 			// the last one left is gone, and one before it said more: the
 			// agent is told that one's error — out of its allowance with
 			// when it is back, then a refusal, then any other failure — not
@@ -4062,6 +4063,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// same (#1425). The account isn't at fault, and doesn't rest
 			call.Status = turnedAwayStatus
 			failTo(w, kept, from, call.Status, call.Error)
+		} else if !hw.passing && hw.failed() && !hw.refused && goneOrSignedOut(failureOf(c, hw.code(), hw.errBody())) {
+			// every one asked was gone or signed out, this one last: the
+			// agent is told its words at a status that says neither "try
+			// again in a moment" nor "run /login" (goneTold), which no
+			// wait or login of the agent's mends. The try, its rest and
+			// the usage row keep the vendor's own status and words
+			failTo(w, kept, from, goneTold(hw.code(), hw.errBody()), signInInMagpie(call.Error))
 		} else if f := failure(call.Status, []byte(call.Error)); other != nil && !hw.passing && call.Status >= 400 && (f == failQuota || f == failCredit) {
 			// the last one left is out of its allowance, but one before it
 			// failed otherwise: the agent is told that one's error, not

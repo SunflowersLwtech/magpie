@@ -42,6 +42,51 @@ var goneWords = []goneWord{
 	// subscription access for Claude Code · Use an Anthropic API key
 	// instead, or ask your admin to enable access"
 	{words: "organization has disabled Claude subscription access"},
+	// Devin's plugin, of a model the account had (502 api_error, 1,903
+	// rows of the gateway's usage log read 2026-12-12, told to Claude Code
+	// as "a server-side issue, usually temporary"): "Devin: This model is
+	// no longer available for your account. Please switch to a different
+	// model."
+	{words: "This model is no longer available for your account", model: true},
+	// Devin's plugin when Devin refuses its token (401, 36 rows): "Devin:
+	// failed to get primary API key; try logging out and logging in again:
+	// failed to validate Devin token: Account unavailable — sign in to
+	// Devin again", a trace ID before the dash in 3 of them
+	{words: "failed to validate Devin token: Account unavailable"},
+	// the Devin and Zed plugins' own words for a sign-in their vendor
+	// refused: "Devin's sign-in has expired — sign in again", "<user>: the
+	// Zed sign-in has expired — sign in again"
+	{words: "sign-in has expired — sign in again"},
+	// Zed's plan with no credits left for the period (403, 338 rows):
+	// "Zed: Student plan credits consumed.", 2 of them without "Zed: "
+	{words: "plan credits consumed"},
+	// GitHub refusing a Copilot account's token (copilotToken: its 401
+	// "Bad credentials"), and a Copilot account marked so (copilot_lapsed.go)
+	{words: "Copilot is signed out (Bad credentials)"},
+	{words: "GitHub refused this Copilot sign-in"},
+	// a Claude account's sign-in Anthropic refused, as the bridge words it
+	// (provider/claude_auth.go, claude_dirs.go): a Claude account reads it
+	// as failAuth first (failureOf); this is another magpie relaying it
+	// (the gateway's Claude pool told it 4,763 times, as a 502)
+	{words: "could not authenticate this account; sign in again in magpie"},
+	{words: "is no longer signed in; sign in again in magpie"},
+}
+
+// goneTold is the status a gone account's, or a signed-out one's, error is
+// told to the agent at, when it is the one told: 404 for a model gone (Claude
+// Code 2.1.346 holds "There's an issue with the selected model … Run /model to
+// pick a different model" for one; read from its binary, not tried), else
+// 400, which it shows as the API error it is (Copilot's 400 of 11-12 was).
+// Not the vendor's 5xx, which Claude Code told as "a server-side issue,
+// usually temporary — try again in a moment" (93 times in devdesk's
+// transcripts), nor its 401 or 403, which it prefixed "Please run /login"
+// (61): no wait mends either, and no /login does, the account being magpie's
+// to sign in again, top up or take out.
+func goneTold(status int, body []byte) int {
+	if goneModel(status, body) {
+		return http.StatusNotFound
+	}
+	return http.StatusBadRequest
 }
 
 // goneSaid is the goneWord an error says, if any: an error status (or an
@@ -79,6 +124,20 @@ func gone(status int, words []byte) bool {
 func goneModel(status int, body []byte) bool {
 	g, ok := goneSaid(status, body)
 	return ok && g.model
+}
+
+// signInInMagpie is a refusal's words with Claude Code's own advice, to
+// run /login, made magpie's: the account is signed in to again in magpie,
+// not in the agent ("OAuth token revoked · Please run /login", as the
+// bridge's Claude Code says it).
+func signInInMagpie(msg string) string {
+	return strings.ReplaceAll(msg, "Please run /login", "sign in to this account again in magpie")
+}
+
+// goneOrSignedOut says a failure is an account, or model, gone at its
+// vendor (failGone) or a sign-in refused for good (failAuth).
+func goneOrSignedOut(why string) bool {
+	return why == failGone || why == failAuth
 }
 
 // goneResting says c rests as gone, by its own key or its model's.
@@ -141,7 +200,7 @@ func goneAlert(c candidate, status int, said string, r Rest) {
 	goneAlerts.sent = kept
 	if len(goneAlerts.sent) >= alertsPerHour {
 		goneAlerts.Unlock()
-		log.Printf("gateway: %s is gone (%s); not pushed, %d pushes this hour already", goneWho(c), clipRunes(said, 200), alertsPerHour)
+		log.Printf("gateway: %s is %s (%s); not pushed, %d pushes this hour already", goneWho(c), goneWhat(r), clipRunes(said, 200), alertsPerHour)
 		return
 	}
 	goneAlerts.told[r.Key] = true
@@ -151,14 +210,29 @@ func goneAlert(c candidate, status int, said string, r Rest) {
 	token := strings.TrimSpace(os.Getenv(alertTokenVar))
 	go func() {
 		if err := pushAlert(url, token, title, message); err != nil {
-			log.Printf("gateway: telling that %s is gone failed: %v", goneWho(c), err)
+			log.Printf("gateway: telling that %s is %s failed: %v", goneWho(c), goneWhat(r), err)
 			goneAlerts.Lock()
 			delete(goneAlerts.told, r.Key)
 			goneAlerts.Unlock()
 			return
 		}
-		log.Printf("gateway: told that %s is gone", goneWho(c))
+		log.Printf("gateway: told that %s is %s", goneWho(c), goneWhat(r))
 	}()
+}
+
+// authAlert tells, once a spell, that c's sign-in is gone (failAuth): no
+// rest is kept for it, it is passed over until signed in again, and the
+// spell ends when it answers (servedCandidate's clearRest).
+func authAlert(c candidate, status int, said string) {
+	goneAlert(c, status, said, Rest{Key: c.restKey(), Why: failAuth, Status: status})
+}
+
+// goneWhat is what a rest says of its account: gone, or signed out.
+func goneWhat(r Rest) string {
+	if r.Why == failAuth {
+		return "signed out"
+	}
+	return "gone"
 }
 
 // goneForget ends key's spell: it answered, or its rest was lifted, and
@@ -186,6 +260,10 @@ func goneAlertText(c candidate, status int, said string, r Rest) (string, string
 	who := goneWho(c)
 	if r.Model != "" {
 		who += " · " + r.Model
+	}
+	if r.Why == failAuth {
+		return "magpie: " + who + " is " + goneWhat(r), fmt.Sprintf("%s answered %d: %s\nmagpie passes it over and asks the others until it is signed in again in magpie.",
+			who, status, clipRunes(strings.TrimSpace(said), 300))
 	}
 	title := "magpie: " + who + " is gone"
 	message := fmt.Sprintf("%s answered %d: %s\nmagpie sets it aside for %s and asks the others; it is back when it answers again, or when Try now lifts its rest on the Routing page.",

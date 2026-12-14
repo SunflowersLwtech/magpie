@@ -102,14 +102,15 @@ func TestGoneDoesNotCoverTheOthersError(t *testing.T) {
 }
 
 // Every one gone: the agent is told the gone account's own words, as there
-// is nothing else; a gone one first and another failure after it is told
-// that failure, not the 403.
+// is nothing else, at 400 (goneTold: not the 403 Claude Code shows as
+// "Please run /login"); a gone one first and another failure after it is
+// told that failure, not the 403.
 func TestGoneAloneIsTold(t *testing.T) {
 	log, _ := claudeTwo(t, cliOrgDisabled, cliOrgDisabled, "")
 	s := New()
 	t.Cleanup(s.subscription.abortAll)
 	code, body := sendTo(s, "/v1/messages", `{"model":"claude/claude-opus-5-5","max_tokens":50,"messages":[{"role":"user","content":"ping"}]}`)
-	if code < 400 || !strings.Contains(body, "organization has disabled Claude subscription access") || runsOf(t, log) != "own,tok-spare" {
+	if code != 400 || !strings.Contains(body, "organization has disabled Claude subscription access") || runsOf(t, log) != "own,tok-spare" {
 		t.Fatalf("status %d: %s (runs %q)", code, body, runsOf(t, log))
 	}
 

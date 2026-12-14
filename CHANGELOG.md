@@ -47,3 +47,18 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   that had begun ends in an error event ("cut short: it ended before its
   stop"), and the try counts as failed; a whole reply is a 502. A Claude
   Code that can't start or aborts before its input stays a 502.
+- **Other vendors' dead accounts and models are gone too, and the agent
+  is told so plainly.** Devin's "This model is no longer available for
+  your account" (1,903 rows, the model alone rests) and "failed to
+  validate Devin token: Account unavailable", the Devin and Zed plugins'
+  "sign-in has expired — sign in again", Zed's "Student plan credits
+  consumed" (338), Copilot's "Copilot is signed out (Bad credentials)",
+  and the bridge's "could not authenticate this account" relayed by
+  another magpie, rest 6 hours, push once and are left out of the chain
+  like Anthropic's org refusal. A signed-out Claude account (`failAuth`)
+  pushes once ("signed out") and no longer stands for the others' errors.
+  When every one asked was gone or signed out, the agent is told the last
+  one's words at 400, or 404 for a model gone (`goneTold`): not the
+  vendor's 502, which Claude Code shows as "a server-side issue, usually
+  temporary", nor its 401/403, which it shows as "Please run /login"; the
+  usage row keeps the vendor's status and words.

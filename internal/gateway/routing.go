@@ -1497,8 +1497,11 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	if r.Probed {
 		s.probeLater(c.p, r, now)
 	}
-	if why == failGone {
+	switch why {
+	case failGone:
 		goneAlert(c, status, provider.APIError(body, http.StatusText(status)), r)
+	case failAuth:
+		authAlert(c, status, provider.APIError(body, http.StatusText(status)))
 	}
 	if unread && id == c.restKey() && id != c.restID() {
 		narrowing.Add(1)
