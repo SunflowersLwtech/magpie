@@ -62,3 +62,11 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   vendor's 502, which Claude Code shows as "a server-side issue, usually
   temporary", nor its 401/403, which it shows as "Please run /login"; the
   usage row keeps the vendor's status and words.
+- **A failed probe's row says what the vendor said.** magpie's own
+  requests (a model list, a Test, Detect APIs) were written to the request
+  log with a status and no words unless the connection itself failed: 274
+  rows of GitHub's 401 on a Copilot account's token trade, and Zed's 403
+  on a Test, said nothing. An answer of 400 or over now keeps its error's
+  message, else its text (300 characters at most, secrets scrubbed,
+  `probelog.NoteResponse`), and the caller still reads the whole body.
+  The gateway's own rows already kept the vendor's words.

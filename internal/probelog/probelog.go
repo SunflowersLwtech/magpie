@@ -14,10 +14,17 @@
 package probelog
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // The kinds a row is written under, as the request log's "Called for"
@@ -130,6 +137,79 @@ func Note(ctx context.Context, u, method string, start time.Time, status int, er
 	Sink(r)
 }
 
+// NoteResponse is Note for a request answered res, or failed with err: an
+// answer of 400 or over is written down with its own words (failedWords),
+// read off its body, which is put back for the caller. The request log had
+// 274 rows of GitHub refusing a Copilot account's token (401 on
+// /copilot_internal/v2/token) with no words at all, and Zed's 403 on a
+// Test, so why a list or a test failed was nowhere.
+func NoteResponse(ctx context.Context, u, method string, start time.Time, res *http.Response, err error) {
+	if err != nil || res == nil {
+		Note(ctx, u, method, start, 0, err)
+		return
+	}
+	m, ok := from(ctx)
+	if ok && m.kind != "" && Sink != nil && res.StatusCode >= 400 {
+		err = errors.New(failedWords(res))
+	}
+	Note(ctx, u, method, start, res.StatusCode, err)
+}
+
+// mostRead is as much of a failed answer's body as is read for its words.
+const mostRead = 64 << 10
+
+// failedWords is what a failed answer says: its error's message when it is
+// JSON that has one (error.message, error, message, detail,
+// error_description), else its text, a run of spaces made one, at most 300
+// characters, with any secret in it scrubbed (redact.Scrub); the status's
+// name when it says nothing. Its body is put back as it was.
+func failedWords(res *http.Response) string {
+	said := ""
+	if res.Body != nil {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, mostRead))
+		res.Body = readBack{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
+		said = messageOf(b)
+	}
+	said = strings.Join(strings.Fields(said), " ")
+	if said == "" {
+		return http.StatusText(res.StatusCode)
+	}
+	if utf8.RuneCountInString(said) > 300 {
+		said = string([]rune(said)[:300]) + "…"
+	}
+	return redact.Scrub(said)
+}
+
+// messageOf is an error body's message, or the body as text.
+func messageOf(b []byte) string {
+	var v map[string]any
+	if json.Unmarshal(b, &v) == nil {
+		if e, ok := v["error"].(map[string]any); ok {
+			if s, ok := e["message"].(string); ok && s != "" {
+				return s
+			}
+		}
+		for _, k := range []string{"error", "message", "detail", "error_description"} {
+			if s, ok := v[k].(string); ok && s != "" {
+				return s
+			}
+		}
+		if d, ok := v["detail"].(map[string]any); ok {
+			if s, ok := d["error"].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return strings.ToValidUTF8(string(b), "")
+}
+
+// readBack is a body read in part and put back: what was read, then the
+// rest, closed as the body it was.
+type readBack struct {
+	io.Reader
+	io.Closer
+}
+
 // NoteResult writes down one request that isn't sent through an HTTP
 // client of magpie's (Claude Code run for a test, the gateway's translated
 // test), from what came of it.
@@ -182,11 +262,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	start := time.Now()
 	res, err := t.next.RoundTrip(req)
-	status := 0
-	if err == nil {
-		status = res.StatusCode
-	}
-	Note(ctx, req.URL.String(), req.Method, start, status, err)
+	NoteResponse(ctx, req.URL.String(), req.Method, start, res, err)
 	return res, err
 }
 
