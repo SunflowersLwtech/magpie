@@ -1386,7 +1386,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			in.CodeFont = cur.CodeFont
 		}
 		// and pages from before it do not send how often a refusal is asked
-		// again, which null sets back to every one left
+		// again, which null sets back to the default, asked of none
 		if _, sent := fields["refusalRetries"]; !sent {
 			in.RefusalRetries = cur.RefusalRetries
 		}

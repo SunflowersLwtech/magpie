@@ -258,6 +258,7 @@ func TestDeepSeekThinkingStreamsOnceTrusted(t *testing.T) {
 // reasoning waits, its refusal going to the next member.
 func TestDeepSeekRefusalHoldsATrustedMemberAgain(t *testing.T) {
 	fresh(t)
+	refusalRetries(t, -1) // its refusal goes to the next member, as the test is about
 	a := &scripted{replies: []reply{
 		{200, "text/event-stream", deepseekThoughtThenAnswered},
 		{200, "text/event-stream", deepseekThoughtThenAnswered},

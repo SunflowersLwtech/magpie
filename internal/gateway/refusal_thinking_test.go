@@ -67,6 +67,7 @@ func TestRefusalAfterThinkingFailsOver(t *testing.T) {
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			fresh(t)
+			refusalRetries(t, -1) // every one left asked again: what the test is about
 			a := &scripted{replies: []reply{{200, "text/event-stream", x.reply}}}
 			b := &scripted{replies: []reply{{200, "text/event-stream", anthropicAnswer}}}
 			x.setup(t, a)
@@ -95,6 +96,7 @@ func TestRefusalAfterThinkingFailsOver(t *testing.T) {
 
 	// thinking that goes on to an answer comes through whole, as it came
 	fresh(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	a := &scripted{replies: []reply{{200, "text/event-stream", anthropicThoughtThenAnswered}}}
 	b := &scripted{replies: []reply{{200, "text/event-stream", anthropicAnswer}}}
 	scriptedOn(t, "a", provider.Anthropic, a)
@@ -156,6 +158,7 @@ func TestDeepSeekRefusalAfterThinkingFailsOver(t *testing.T) {
 		`data: [DONE]`)
 	run := func(t *testing.T, up string) (*scripted, *scripted, *Server, int, string) {
 		fresh(t)
+		refusalRetries(t, -1) // every one left asked again: what the test is about
 		a := &scripted{replies: []reply{{200, "text/event-stream", up}}}
 		b := &scripted{replies: []reply{{200, "text/event-stream", anthropicAnswer}}}
 		scriptedOn(t, "a", provider.Chat, a)

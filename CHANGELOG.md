@@ -27,3 +27,12 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   that said when it is back (with Retry-After), an earlier refusal, any
   other earlier failure, or any earlier try out of its allowance; the gone
   account's own words only when every try was gone (`overGone`).
+- **A refusal by the vendor's safety filter is not asked of another
+  account by default.** A 400 refusal (Claude's `refusal` stop, a
+  `content_filter`, a policy refusal) was asked of every account and group
+  member left, so one cyber refusal on a Team seat went on to the pool's
+  next seat (2026-12-11 22:24, route 1796586282890), refused the same and
+  counted against it too. With `refusalRetries` unset it now goes back to
+  the agent at once (`refusalAsksAgain`); Settings › Replies › *Ask again
+  after a refusal* still sets 1, 2, 3 or *All* (saved as -1). Upstream asks
+  every one left when it is unset.

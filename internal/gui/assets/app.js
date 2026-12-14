@@ -21601,9 +21601,9 @@ function renderReplies(s, keep) {
     (v) => savePrefs({ ...keep, noLoopGuard: v === "off" })));
   l.append(lwho, lval);
   // how many more accounts or members a request the vendor's safety filter
-  // refused is asked of (#248): every one left unless set. Never hands the
-  // refusal back, which Claude Code answers with its own fallback model (DD
-  // on Discord)
+  // refused is asked of (#248): none unless set, All saved as -1. Never
+  // hands the refusal back, which Claude Code answers with its own
+  // fallback model (DD on Discord)
   const f = el("div", "row pref");
   f.id = "refusalRetriesRow";
   const fwho = el("div", "who");
@@ -21611,10 +21611,10 @@ function renderReplies(s, keep) {
     el("div", "sub wraps", t("When a vendor's safety filter refuses a request before anything is said, how many more accounts or routing group members are asked. Never ask again hands the refusal straight back: Claude Code then switches to its own fallback model, as it does on Anthropic's API")));
   const fval = el("div", "val");
   const counts = [["0", t("Never ask again")], ["1", "1"], ["2", "2"], ["3", "3"]];
-  const n = s.refusalRetries == null || s.refusalRetries < 0 ? "" : String(s.refusalRetries);
+  const n = s.refusalRetries == null ? "0" : s.refusalRetries < 0 ? "" : String(s.refusalRetries);
   if (n && !counts.some(([id]) => id === n)) counts.push([n, n]); // set by hand in settings.json
   fval.append(segs([...counts, ["", t("All")]], n,
-    (v) => savePrefs({ ...keep, refusalRetries: v === "" ? null : Number(v) })));
+    (v) => savePrefs({ ...keep, refusalRetries: v === "" ? -1 : Number(v) })));
   f.append(fwho, fval);
   // how long a routing group's classifier is given: 8 seconds unless set (#2934)
   const k = waitRow("classifyTimeoutRow", t("Intent classifier timeout"), t("How long a routing group's classifier is given to say which intent a turn is. The turn waits for it before it goes anywhere, and past it goes on without its answer. A slow classifier may need longer"),

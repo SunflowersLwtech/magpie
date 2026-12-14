@@ -367,10 +367,12 @@ type Settings struct {
 	ClaudeRunsMost int `json:"claudeRunsMost,omitempty"`
 	// RefusalRetries is how many more times a request the vendor's safety
 	// filter refused, with nothing said, is asked of another account or
-	// routing group member (#248), unset for every one left. 0 hands the
-	// refusal straight back: to an agent on Anthropic's Messages API as
-	// the vendor's own reply, stop_reason "refusal", which Claude Code
-	// answers by switching to its fallback model itself (DD on Discord).
+	// routing group member (#248), a negative number for every one left.
+	// Unset, as 0, hands the refusal straight back: to an agent on
+	// Anthropic's Messages API as the vendor's own reply, stop_reason
+	// "refusal", which Claude Code answers by switching to its fallback
+	// model itself (DD on Discord). (This fork's default; upstream asks
+	// every one left when it is unset.)
 	RefusalRetries *int `json:"refusalRetries,omitempty"`
 	// NoAccountDiscovery leaves every agent's sign-in unread (#1535,
 	// MaxHaiCom): no credential file, Keychain item or agent CLI is asked

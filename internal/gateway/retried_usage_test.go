@@ -22,6 +22,7 @@ func TestRetriedRequestCountsOnce(t *testing.T) {
 	scriptedOn(t, "b", provider.Anthropic, b)
 	scriptedOn(t, "c", provider.Anthropic, c)
 	refusalGroup(t, "a/m", "b/m", "c/m")
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	s := New()
 	code, body := sendTo(s, "/v1/responses", codexAsk)
 	if code != 200 || a.n != 1 || b.n == 0 || c.n != 1 {

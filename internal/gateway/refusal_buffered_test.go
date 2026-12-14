@@ -38,6 +38,7 @@ func TestRefusalAfterResponseMetadataMovesToNextAccount(t *testing.T) {
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			codexSignedIn(t, "spare@example.com")
+			refusalRetries(t, -1) // every one left asked again: what the test is about
 			if err := provider.SetRouting("codex", provider.Ordered); err != nil {
 				t.Fatal(err)
 			}
@@ -95,6 +96,7 @@ func TestSafetyBufferedStreamHeldLonger(t *testing.T) {
 // on to Sonnet with the other Codex account never asked.
 func TestRefusalTriesTheModelsOtherAccountFirst(t *testing.T) {
 	codexSignedIn(t, "spare@example.com")
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	sticks.Lock()
 	sticks.m = map[string]stick{}
 	sticks.Unlock()
