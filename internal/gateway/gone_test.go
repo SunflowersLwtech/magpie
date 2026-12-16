@@ -231,8 +231,9 @@ func TestOrgDisabledRestsSixHours(t *testing.T) {
 // refused as gone rests six hours and the spare answers. When the spare is
 // out of its five hours on the next request, the gone account isn't asked
 // as the last one left: the agent has the spare's 429, which says when it
-// is back, not the 403 that says "Please run /login" (61 of devdesk's 67
-// 403s, 12-01 → 12-12). The last one left gone rests too.
+// is back, not the 403 that says "Please run /login" (61 of the 67 403s in
+// the transcripts of one gateway's agents, 12-01 → 12-12). The last one
+// left gone rests too.
 func TestGoneAccountNotAskedWhileAnotherIsLeft(t *testing.T) {
 	log, flip := claudeTwo(t, cliOrgDisabled, cliPong, cliSessionLimit)
 	s := New()
@@ -408,11 +409,11 @@ func TestGoneAlertsBounded(t *testing.T) {
 // magpie's quota, restricted and verify refusals do: it serves its other
 // models from its other accounts, and rests the gone one itself. Rested
 // by its key, the whole remote would sit out goneRest's six hours and
-// every model on it with it (rv-magpie5 on #5: with failGone taken out of
-// remoteModelRest, no test failed). Both shapes of a remote are held: a
-// Remote magpie provider, and one added by hand, whose refusal names the
-// provider that answered there (providerHeader, which keepRetry notes as
-// answeredThereHeader).
+// every model on it with it (the review on #5, issuecomment-7704108518:
+// with failGone taken out of remoteModelRest, no test failed). Both shapes
+// of a remote are held: a Remote magpie provider, and one added by hand,
+// whose refusal names the provider that answered there (providerHeader,
+// which keepRetry notes as answeredThereHeader).
 func TestRemoteMagpieGoneRestsTheModel(t *testing.T) {
 	for _, x := range []struct{ name, id, preset string }{
 		{"remote magpie", "office", provider.RemoteMagpiePreset},

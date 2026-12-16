@@ -40,10 +40,11 @@ const cliCyberRefusal = `    echo '{"type":"stream_event","event":{"type":"messa
 // then a Team seat's 429 (routes 1795538498615, 1795538499833,
 // 1795538502987, 1795538505880, 1795538512433, 1795538513065, their 429s
 // word for word), one with the two the other way round (1795538498556, the
-// shape of 61 of devdesk's 67), and the refused one (1796586282890): the
-// agent is told the 429 with when it resets, or the refusal, never the
-// gone account's 403. Claude Code shows that 403 as "Please run /login",
-// and the seat's reset time was lost.
+// shape of 61 of the 67 403s in the transcripts of one gateway's agents),
+// and the refused one (1796586282890): the agent is told the 429 with when
+// it resets, or the refusal, never the gone account's 403. Claude Code
+// shows that 403 as "Please run /login", and the seat's reset time was
+// lost.
 func TestGoneDoesNotCoverTheOthersError(t *testing.T) {
 	for _, x := range []struct {
 		name, own, spare string

@@ -78,10 +78,10 @@ var goneWords = []goneWord{
 // pick a different model" for one; read from its binary, not tried), else
 // 400, which it shows as the API error it is (Copilot's 400 of 11-12 was).
 // Not the vendor's 5xx, which Claude Code told as "a server-side issue,
-// usually temporary — try again in a moment" (93 times in devdesk's
-// transcripts), nor its 401 or 403, which it prefixed "Please run /login"
-// (61): no wait mends either, and no /login does, the account being magpie's
-// to sign in again, top up or take out.
+// usually temporary — try again in a moment" (93 times in the transcripts
+// of one gateway's agents), nor its 401 or 403, which it prefixed "Please
+// run /login" (61): no wait mends either, and no /login does, the account
+// being magpie's to sign in again, top up or take out.
 func goneTold(status int, body []byte) int {
 	if goneModel(status, body) {
 		return http.StatusNotFound
