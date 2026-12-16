@@ -120,3 +120,19 @@ func TestFailedAnswerKeepsItsWords(t *testing.T) {
 		})
 	}
 }
+
+// A key that straddles failedWords' 300-character cut is still scrubbed:
+// none of its secret part is left in the row's words. Cut first, the part
+// before the cut was too short for the scrubber to know, and up to 33 of a
+// GitHub token's 40 characters went into the log (rv-magpie5 on #5: 26 of
+// the 35 places the cut can fall in it).
+func TestKeyAcrossTheClipIsScrubbed(t *testing.T) {
+	key := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)[:36]
+	for keep := 8; keep <= len(key)+2; keep++ {
+		msg := strings.Repeat("x", 300-keep-1) + " " + key + " and the rest"
+		res := &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader(`{"message":"` + msg + `"}`))}
+		if got := failedWords(res); strings.Contains(got, key[:8]) {
+			t.Errorf("keep %d: %q of the key left in %q", keep, key[:8], got[max(0, len(got)-60):])
+		}
+	}
+}

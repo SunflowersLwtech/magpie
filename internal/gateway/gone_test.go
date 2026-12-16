@@ -401,3 +401,87 @@ func TestGoneAlertsBounded(t *testing.T) {
 		t.Fatalf("%d pushes, want %d", got, alertsPerHour)
 	}
 }
+
+// Another computer's magpie relaying a gone account of its own — one of
+// its Claude seats whose organization turned subscription access off —
+// rests only the model it was about (remoteModelRest, by restID), as that
+// magpie's quota, restricted and verify refusals do: it serves its other
+// models from its other accounts, and rests the gone one itself. Rested
+// by its key, the whole remote would sit out goneRest's six hours and
+// every model on it with it (rv-magpie5 on #5: with failGone taken out of
+// remoteModelRest, no test failed). Both shapes of a remote are held: a
+// Remote magpie provider, and one added by hand, whose refusal names the
+// provider that answered there (providerHeader, which keepRetry notes as
+// answeredThereHeader).
+func TestRemoteMagpieGoneRestsTheModel(t *testing.T) {
+	for _, x := range []struct{ name, id, preset string }{
+		{"remote magpie", "office", provider.RemoteMagpiePreset},
+		{"added by hand", "desk", ""},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			fresh(t)
+			goneAlertsReset(t)
+			t.Setenv(alertURLVar, "")
+			var mu sync.Mutex
+			var asked []string
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Model string `json:"model"`
+				}
+				json.NewDecoder(r.Body).Decode(&req)
+				mu.Lock()
+				asked = append(asked, req.Model)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				if req.Model == "claude/claude-opus-5-5" {
+					// its Claude pool's one seat, its org's access off, as
+					// that magpie gives the bridge's refusal on
+					w.Header().Set(providerHeader, "claude")
+					w.WriteHeader(http.StatusForbidden)
+					io.WriteString(w, `{"error":{"type":"permission_error","message":"Claude Code: `+orgDisabledText+`"}}`)
+					return
+				}
+				w.Header().Set(providerHeader, "kimi")
+				io.WriteString(w, `{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"from `+req.Model+`"},"finish_reason":"stop"}]}`)
+			}))
+			t.Cleanup(remote.Close)
+			if err := provider.Save(provider.Provider{ID: x.id, Name: strings.ToUpper(x.id), Preset: x.preset, Key: "k",
+				Chat: remote.URL + "/v1", Models: []string{"claude/claude-opus-5-5", "kimi/kimi-k3"}}); err != nil {
+				t.Fatal(err)
+			}
+			other := &keyed{}
+			serveOn(t, "other", "ko", []string{"m"}, other)
+			// the remote's gone model first, this computer's member behind
+			// it; then its other model first, the same member behind it
+			if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{x.id + "/claude/claude-opus-5-5", "other/m"}, Routing: provider.Ordered}); err != nil {
+				t.Fatal(err)
+			}
+			if err := provider.SaveGroup(provider.Group{Name: "R", Members: []string{x.id + "/kimi/kimi-k3", "other/m"}, Routing: provider.Ordered}); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			if code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`); code != 200 || !strings.Contains(body, "from ko") {
+				t.Fatalf("the gone model on the remote: %d %s", code, body)
+			}
+			if r, ok := restOf(x.id); ok {
+				t.Errorf("the whole remote magpie rests for one model's gone account: %+v", r)
+			}
+			id := x.id + "/claude/claude-opus-5-5"
+			r, ok := restOf(id)
+			if !ok || r.Key != id || r.Why != failGone || r.By != "gone" || r.Until.Before(time.Now().Add(goneRest-time.Minute)) {
+				t.Errorf("the gone model doesn't rest as gone, by its own key, for %v: %+v (%v)", goneRest, r, rests())
+			}
+			// the remote's kimi, with nothing wrong with it there, is
+			// asked where the group puts it: first, ahead of the member on
+			// this computer
+			if code, body := postAs(t, s, "", `{"model":"group/r","messages":[{"role":"user","content":"hi"}]}`); code != 200 || !strings.Contains(body, "from kimi/kimi-k3") {
+				t.Fatalf("kimi on the remote after its claude was gone: %d %s", code, body)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Join(asked, ",") != "claude/claude-opus-5-5,kimi/kimi-k3" || len(other.tried) != 1 {
+				t.Errorf("the remote was asked %v and other %v, want claude once, kimi once, and other for the gone one", asked, other.tried)
+			}
+		})
+	}
+}

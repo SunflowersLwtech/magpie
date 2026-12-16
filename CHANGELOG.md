@@ -18,7 +18,9 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   while any other candidate is left (`probeOne`), and one push goes to the
   ntfy topic in `MAGPIE_ALERT_NTFY_URL` (bearer `MAGPIE_ALERT_NTFY_TOKEN`)
   per spell, at most 10 an hour. An answer, or Try now on the Routing page,
-  ends the rest and the spell.
+  ends the rest and the spell. Relayed by another computer's magpie, it
+  rests that model there alone, as the remote's quota refusals do
+  (`remoteModelRest`): the remote's other models are still asked.
 - **A gone account's error no longer covers the others'.** When every
   try failed and the last one left was gone, the agent got the gone
   account's 403 ("Please run /login" in Claude Code) though a seat before
@@ -67,7 +69,8 @@ How the gateway reads a vendor's refusal, and what it tells the agent.
   log with a status and no words unless the connection itself failed: 274
   rows of GitHub's 401 on a Copilot account's token trade, and Zed's 403
   on a Test, said nothing. An answer of 400 or over now keeps its error's
-  message, else its text (300 characters at most, secrets scrubbed,
+  message, else its text (secrets scrubbed, then cut to 300 characters
+  at most, so a key the cut would split isn't left in part;
   `probelog.NoteResponse`), and the caller still reads the whole body.
   The gateway's own rows already kept the vendor's words.
 - **A tool call id over 64 characters is bound for every upstream that

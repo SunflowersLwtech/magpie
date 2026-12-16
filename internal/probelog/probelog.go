@@ -160,9 +160,11 @@ const mostRead = 64 << 10
 
 // failedWords is what a failed answer says: its error's message when it is
 // JSON that has one (error.message, error, message, detail,
-// error_description), else its text, a run of spaces made one, at most 300
-// characters, with any secret in it scrubbed (redact.Scrub); the status's
-// name when it says nothing. Its body is put back as it was.
+// error_description), else its text, a run of spaces made one, any secret
+// in it scrubbed (redact.Scrub), then at most 300 characters: scrubbed
+// first, so a key the cut would split isn't left in part, past the
+// scrubber's reach; the status's name when it says nothing. Its body is
+// put back as it was.
 func failedWords(res *http.Response) string {
 	said := ""
 	if res.Body != nil {
@@ -170,14 +172,14 @@ func failedWords(res *http.Response) string {
 		res.Body = readBack{io.MultiReader(bytes.NewReader(b), res.Body), res.Body}
 		said = messageOf(b)
 	}
-	said = strings.Join(strings.Fields(said), " ")
+	said = redact.Scrub(strings.Join(strings.Fields(said), " "))
 	if said == "" {
 		return http.StatusText(res.StatusCode)
 	}
 	if utf8.RuneCountInString(said) > 300 {
 		said = string([]rune(said)[:300]) + "…"
 	}
-	return redact.Scrub(said)
+	return said
 }
 
 // messageOf is an error body's message, or the body as text.
