@@ -53,6 +53,7 @@ func TestUsageNamesAccountThatTookOver(t *testing.T) {
 	}
 	var tried []string
 	chatgptRefusing(t, &tried, refusing400)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	s := New()
 	if code, body := codexAskOn(s, `{"model":"gpt-5.5","stream":true,"input":"ping"}`); code != 200 {
 		t.Fatalf("status %d: %s", code, body)

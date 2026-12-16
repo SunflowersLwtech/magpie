@@ -959,9 +959,34 @@ doesn't know is forwarded to the old one's callback socket
 (`ServeCallbacks`). A run idle between turns ends with the old process,
 and the next turn starts a run in the new one, as after any restart.
 
+## A reply that ends before its stop
+
+`relay` takes a reply as whole only once its stop came (`KStop`: the
+message's `message_delta`, or a whole message's stop reason). When the
+reply's events end without one and no error, Claude Code went in the
+middle of it (crashed, killed, out of processes) or before it:
+
+- with nothing of the answer yet (no event, or only the reply's start and
+  usage), a 502 "Claude Code ended without an answer", streamed or not,
+  so another account can take the request;
+- streamed, after some of it went out at 200, an error event
+  ("Claude Code's reply was cut short: it ended before its stop") in
+  place of the reply's end, so the agent never takes half a tool call's
+  input as the call (2026-11-12 23:17–23:23Z: three Bash calls whose
+  command took 33–115s to stream reached the agent with input `{}`); the
+  gateway counts the try failed, as for any stream that broke off;
+- whole, a 502 with the same words, never a 200 with what there was. A
+  whole reply that ended in an error after some text is a 502 too.
+
+Before, the stream was ended as if whole (stop `tool_use` with the half
+call) and a whole reply was a 200 with the half or nothing. A Claude Code
+that can't start (`fork/exec … permission denied`) or that aborts before
+it reads its input (Bun's SIGABRT) was a 502 already and still is.
+
 ## Verification
 
 ```sh
+go test -tags nogui ./internal/gateway/ -run 'TestClaudeGone|TestClaudeWholeReply|TestClaudeAbort' -count=1
 go test -tags nogui ./internal/gateway/ -run '^TestClaudeClientCache' -count=1
 go test -tags nogui ./internal/gateway/ -run '^TestClaudeLeanPrompt' -count=1
 go test -tags nogui ./internal/gateway/ -run '^TestClaudeTUIChosen$' -count=1

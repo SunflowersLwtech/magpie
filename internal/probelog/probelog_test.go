@@ -3,10 +3,13 @@ package probelog
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func catch(t *testing.T) *[]Row {
@@ -62,5 +65,96 @@ func TestTransportOnce(t *testing.T) {
 	}
 	if Pending(Taken(marked)) || !Pending(inner) || Kind(inner) != KindList {
 		t.Fatal("marks")
+	}
+}
+
+// A failed answer is written down with its own words — the error's message
+// when it has one, else its text, else the status's name — scrubbed of any
+// secret and clipped, and the caller still reads the whole body; an answer
+// under 400 is written with none, its body unread. GitHub's 401 on a
+// Copilot account's token trade, 274 rows of a gateway's request log, had
+// no words at all.
+func TestFailedAnswerKeepsItsWords(t *testing.T) {
+	long := strings.Repeat("overloaded ", 60)
+	for _, x := range []struct {
+		name, ctype, body string
+		status            int
+		want              string
+	}{
+		{"GitHub's", "application/json", `{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}`, 401, "Bad credentials"},
+		{"an error object", "application/json", `{"error":{"message":"Zed: Student plan credits consumed.","type":"forbidden"}}`, 403, "Zed: Student plan credits consumed."},
+		{"a detail", "application/json", `{"detail":{"error":"This request exceeds your plan's set usage limit"}}`, 432, "This request exceeds your plan's set usage limit"},
+		{"text", "text/html", "<html><body>\n  502   Bad\tGateway </body></html>", 502, "<html><body> 502 Bad Gateway </body></html>"},
+		{"nothing", "", "", 500, "Internal Server Error"},
+		{"a key in it", "application/json", `{"error":{"message":"invalid x-api-key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEFGHijklMNOPqrstUVWXyz-AbCdEf_GhIjKlAA"}}`, 401, "invalid x-api-key [REDACTED"},
+		{"long", "text/plain", long, 503, strings.TrimSpace(long)[:299]},
+		{"answered", "application/json", `{"data":[{"id":"m"}],"token":"tid=secret"}`, 200, ""},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			rows := catch(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if x.ctype != "" {
+					rw.Header().Set("Content-Type", x.ctype)
+				}
+				rw.WriteHeader(x.status)
+				io.WriteString(rw, x.body)
+			}))
+			defer srv.Close()
+			c := &http.Client{Transport: Transport(http.DefaultTransport)}
+			req, _ := http.NewRequestWithContext(With(context.Background(), KindList, "copilot", "me"), http.MethodGet, srv.URL+"/copilot_internal/v2/token", nil)
+			res, err := c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if string(b) != x.body {
+				t.Fatalf("the caller read %q", b)
+			}
+			if len(*rows) != 1 || (*rows)[0].Status != x.status || !strings.HasPrefix((*rows)[0].Error, x.want) || x.want == "" && (*rows)[0].Error != "" {
+				t.Fatalf("%+v, want %q", *rows, x.want)
+			}
+			if strings.Contains((*rows)[0].Error, "AbCdEfGh") || utf8.RuneCountInString((*rows)[0].Error) > 301 {
+				t.Fatalf("kept %q", (*rows)[0].Error)
+			}
+		})
+	}
+}
+
+// A key that straddles failedWords' 300-character cut is still scrubbed:
+// none of its secret part is left in the row's words. Cut first, the part
+// before the cut was too short for the scrubber to know, and up to 33 of a
+// GitHub token's 40 characters went into the log (the review on #5,
+// issuecomment-7704108518: 26 of the 35 places the cut can fall in it).
+func TestKeyAcrossTheClipIsScrubbed(t *testing.T) {
+	key := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)[:36]
+	for keep := 8; keep <= len(key)+2; keep++ {
+		msg := strings.Repeat("x", 300-keep-1) + " " + key + " and the rest"
+		res := &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader(`{"message":"` + msg + `"}`))}
+		if got := failedWords(res); strings.Contains(got, key[:8]) {
+			t.Errorf("keep %d: %q of the key left in %q", keep, key[:8], got[max(0, len(got)-60):])
+		}
+	}
+}
+
+// A secret the scrubber knows only whole is scrubbed wherever the cut
+// falls in it: a URL's password, which its @ ends, and a private key,
+// which its END line does. The whole text is scrubbed before the cut, not
+// the part kept and a margin, nor the part kept with a split word left out.
+func TestWholeSecretAcrossTheClipIsScrubbed(t *testing.T) {
+	pw := "Zq7Wm2Xp9KcR4tLv8Hs1Nd6Fb3Gj5Ye0Ua2Ei7Ok9Pw4Ql1Mz8Xr6Tc3Vh5Bn0Sd"
+	line := "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7V" + "n3kQ8pXc2LwT0a"
+	for _, x := range []struct{ name, secret, part string }{
+		{"a URL's password", "https://deploy:" + pw + "@db.example.com/x", pw[20:30]},
+		{"a private key", "-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat(line+"\\n", 6) + "-----END PRIVATE KEY-----", line[20:30]},
+	} {
+		for keep := 1; keep <= min(len(x.secret)+2, 299); keep++ {
+			msg := strings.Repeat("x", 300-keep-1) + " " + x.secret + " and the rest"
+			res := &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader(`{"message":"` + msg + `"}`))}
+			if got := failedWords(res); strings.Contains(got, x.part) {
+				t.Errorf("%s, keep %d: %q left in %q", x.name, keep, x.part, got[max(0, len(got)-60):])
+				break
+			}
+		}
 	}
 }

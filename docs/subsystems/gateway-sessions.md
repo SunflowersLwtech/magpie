@@ -734,7 +734,17 @@ for: `provider_test`, `api_detect` or `model_list`
   replaces it, so the list a Test fetches is a model list. A request is
   written once: by `Provider.Do`, which then marks the context taken, or
   else by `probelog.Transport`, which `netproxy.Install` puts under
-  `http.DefaultClient` for the catalog's list fetches. A Claude account's
+  `http.DefaultClient` for the catalog's list fetches. Both write an
+  answer of 400 or over with its own words (`probelog.NoteResponse`,
+  `failedWords`): its error's `error.message`, `error`, `message`,
+  `detail` or `error_description`, else its text, spaces run together,
+  scrubbed of secrets (`redact.Scrub`) and then cut to at most 300
+  characters (scrubbed first, so a key the cut would split isn't left in
+  part, `TestKeyAcrossTheClipIsScrubbed`), else the status's name; the
+  body is put back whole for the caller. A gateway's
+  log had 274 rows of GitHub's 401 on a Copilot account's token trade, and
+  Zed's 403 on a Test, with no words (`TestFailedAnswerKeepsItsWords`,
+  `TestDoNotesTheFailedAnswersWords`). A Claude account's
   test (the Claude Code CLI) and the translated test (through the
   gateway) are one row each from their result (`NoteResult`). A plugin's
   model list runs in the plugin host and is not written. Only the host and

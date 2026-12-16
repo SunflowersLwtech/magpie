@@ -873,11 +873,7 @@ func (p Provider) Do(client *http.Client, req *http.Request) (*http.Response, er
 		start := time.Now()
 		req = req.WithContext(probelog.Taken(ctx))
 		res, err := p.do(client, req)
-		status := 0
-		if err == nil {
-			status = res.StatusCode
-		}
-		probelog.Note(ctx, req.URL.String(), req.Method, start, status, err)
+		probelog.NoteResponse(ctx, req.URL.String(), req.Method, start, res, err)
 		return res, err
 	}
 	return p.do(client, req)

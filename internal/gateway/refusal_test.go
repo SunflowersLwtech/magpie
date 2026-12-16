@@ -72,6 +72,7 @@ const codexAsk = `{"model":"group/g","stream":true,"input":[{"role":"user","cont
 // what its refusal cost is logged as failed.
 func TestRefusalFailsOverToTheNextMember(t *testing.T) {
 	fresh(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	a := &scripted{replies: []reply{{200, "text/event-stream", anthropicRefusal}}}
 	b := &scripted{replies: []reply{{200, "text/event-stream", anthropicAnswer}}}
 	for id, script := range map[string]*scripted{"a": a, "b": b} {
@@ -133,6 +134,7 @@ func TestRefusalFailsOverToTheNextMember(t *testing.T) {
 
 	// and on an Anthropic client's own API, relayed as it came
 	fresh(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	a = &scripted{replies: []reply{{200, "text/event-stream", anthropicRefusal}}}
 	b = &scripted{replies: []reply{{200, "text/event-stream", anthropicAnswer}}}
 	scriptedOn(t, "a", provider.Anthropic, a)
@@ -145,6 +147,7 @@ func TestRefusalFailsOverToTheNextMember(t *testing.T) {
 
 	// not streamed: the whole reply is read for it
 	fresh(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	a = &scripted{replies: []reply{{200, "", `{"id":"m1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":"refusal","usage":{"input_tokens":3,"output_tokens":2}}`}}}
 	b = &scripted{replies: []reply{{200, "", `{"id":"m2","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"from b"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}`}}}
 	scriptedOn(t, "a", provider.Anthropic, a)
@@ -189,6 +192,7 @@ func TestContentFilterFailsOver(t *testing.T) {
 			x.setup(t, a)
 			scriptedOn(t, "b", provider.Anthropic, b)
 			refusalGroup(t, "a/m", "b/m")
+			refusalRetries(t, -1) // every one left asked again: what the test is about
 			s := New()
 			code, body := sendTo(s, x.path, x.ask)
 			if code != 200 || !strings.Contains(body, "from b") || strings.Contains(body, "content_filter") || a.n != 1 || b.n != 1 {

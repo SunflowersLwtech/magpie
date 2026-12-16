@@ -86,6 +86,7 @@ func TestPolicyRefusalMovesToNextAccount(t *testing.T) {
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			codexSignedIn(t, "spare@example.com")
+			refusalRetries(t, -1) // every one left asked again: what the test is about
 			if err := provider.SetRouting("codex", provider.Ordered); err != nil {
 				t.Fatal(err)
 			}
@@ -118,6 +119,7 @@ func TestPolicyRefusalMovesToNextAccount(t *testing.T) {
 // Routing page and none of them set aside.
 func TestPolicyRefusalNobodyLeft(t *testing.T) {
 	codexSignedIn(t, "spare@example.com")
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	if err := provider.SetRouting("codex", provider.Ordered); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +161,7 @@ func TestPolicyRefusalOneAccountRelayed(t *testing.T) {
 // model, rather than to Codex.
 func TestPolicyRefusalMovesToNextGroupMember(t *testing.T) {
 	codexSignedIn(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	sticks.Lock()
 	sticks.m = map[string]stick{}
 	sticks.Unlock()
@@ -183,6 +186,7 @@ func TestPolicyRefusalMovesToNextGroupMember(t *testing.T) {
 // said, is answered by the second, both tries on the Routing page.
 func TestClaudeRefusalMovesToNextKey(t *testing.T) {
 	fresh(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	var keys []string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.ReadAll(r.Body)
@@ -284,6 +288,7 @@ done
 // streamed to Codex and to an Anthropic client, and not streamed.
 func TestClaudeSubscriptionRefusalMovesToNextAccount(t *testing.T) {
 	log := claudeSubscriptionRefusing(t)
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	s := New()
 	for _, ask := range []struct{ path, body string }{
 		{"/v1/responses", `{"model":"claude/claude-sonnet-5","stream":true,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`},

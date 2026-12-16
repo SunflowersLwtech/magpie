@@ -57,6 +57,7 @@ func TestHighRiskErrorFallsBack(t *testing.T) {
 		} {
 			t.Run(string(from)+"/"+wire.name, func(t *testing.T) {
 				fresh(t)
+				refusalRetries(t, -1) // every one left asked again: what the test is about
 				ctype := "application/json"
 				if wire.code == 200 {
 					ctype = "text/event-stream"
@@ -117,6 +118,7 @@ func TestRefusalErrorDoesNotWaitForEOF(t *testing.T) {
 	for _, from := range []provider.Protocol{provider.Chat, provider.Responses, provider.Anthropic} {
 		t.Run(string(from), func(t *testing.T) {
 			fresh(t)
+			refusalRetries(t, -1) // every one left asked again: what the test is about
 			release, canceled := make(chan struct{}), make(chan struct{})
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				io.ReadAll(r.Body)
@@ -191,6 +193,7 @@ func TestHighRiskErrorWhenRetryStops(t *testing.T) {
 	for _, scenario := range []string{"no retries", "last candidate", "every candidate refuses"} {
 		t.Run(scenario, func(t *testing.T) {
 			fresh(t)
+			refusalRetries(t, -1) // every one left asked again: what the test is about
 			if scenario == "no retries" {
 				refusalRetries(t, 0)
 			}

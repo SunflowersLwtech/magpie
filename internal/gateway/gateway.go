@@ -2680,10 +2680,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	roomFor, roomCap := "", 0
 	// the key or subscription account the last try went to (#557)
 	providerKeyID, providerKeyName, providerAccount := "", "", ""
-	var other *Try                    // the first failure that wasn't an allowance run out
+	var other *Try                    // the first failure that wasn't an allowance run out, nor an account gone
 	var forbade []forbidden           // the plain 403s rested so far (forbiddenAlike)
 	autoReset := resetFirst != nil    // a Codex or Claude reset looked at, once a request
 	creditsAsked := map[string]bool{} // Codex accounts asked again onto their credits, once each (creditsAgain)
+	// what a gone account's refusal doesn't cover when it is the last one
+	// left (overGone): the first try out of its allowance that said when
+	// it is back, the first the safety filter refused, and the first out
+	// of its allowance at all
+	var spentBack, refusedFirst, spentFirst *Try
 	// the subscription/model pairs an account refused as a model it doesn't
 	// serve, for the accounts whose own list lacks it to be asked next
 	// (unlistedNext); none for a request pinned to an account, a
@@ -3438,6 +3443,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// this one isn't set aside, as nothing is wrong with it, and
 			// what the refusal cost is logged on its own
 			try.Fail = failRefused
+			if refusedFirst == nil {
+				refusedFirst = &Try{Status: refusedStatus, Error: call.Error}
+			}
 			s.trace.update(tr, func(t *Route) {
 				t.Tries[len(t.Tries)-1] = try
 				if call.To != "" {
@@ -3616,12 +3624,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		if !last && hw.failed() && failureOf(c, hw.code(), hw.errBody()) == failAuth {
 			// the account's sign-in is gone, refused by Anthropic: no rest
-			// brings it back, so none is told; it is passed over until it
-			// is signed in again (provider/claude_auth.go), and the next
-			// one is asked
-			if other == nil {
-				other = &Try{Status: call.Status, Error: call.Error}
-			}
+			// brings it back; it is passed over until it is signed in again
+			// (provider/claude_auth.go), and the next one is asked. Someone
+			// is told once (authAlert). Its error isn't the one told while
+			// another try said more (overGone), as a gone account's isn't:
+			// 4,763 of the gateway's answers were this 502, which Claude
+			// Code shows as "usually temporary"
+			authAlert(c, hw.code(), provider.APIError(hw.errBody(), http.StatusText(hw.code())))
 			try.Fail = failAuth
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			skipped = append(skipped, c.label()+": "+call.Error)
@@ -3833,11 +3842,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			continue
 		}
 		if !last && hw.failed() {
-			if f := failure(hw.code(), hw.errBody()); other == nil && f != failQuota && f != failCredit {
+			if f := failure(hw.code(), hw.errBody()); other == nil && f != failQuota && f != failCredit && f != failGone {
 				other = &Try{Status: call.Status, Error: call.Error}
 			}
 			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
 			try.Fail, try.Rest = rest.Why, &rest
+			noteSpent(&spentFirst, &spentBack, call.Status, call.Error, rest, hw.errBody())
 			at := -1
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1], at = try, len(t.Tries)-1 })
 			if plain403 {
@@ -4014,6 +4024,27 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 			}
 		}
+		if told := overGone(spentBack, refusedFirst, other, spentFirst); told != nil && !hw.passing && hw.failed() && !hw.refused && goneOrSignedOut(failureOf(c, hw.code(), hw.errBody())) {
+			// the last one left is gone, and one before it said more: the
+			// agent is told that one's error — out of its allowance with
+			// when it is back, then a refusal, then any other failure — not
+			// the gone account's refusal (12-01 → 12-12: a Team seat's 429
+			// "resets Dec 5, 6am" went to Claude Code as the dead account's
+			// 403, which it shows as "Please run /login"). It rests as the
+			// last one left gone does
+			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
+			try.Fail, try.Rest, try.Earlier = rest.Why, &rest, true
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			call.Status, call.Error = told.Status, told.Error
+			if call.Status == http.StatusTooManyRequests && !kept.sent {
+				// when magpie asks again, the first of those it rested back
+				if back, ok := soonestBack(cands[:i+1]); ok && time.Until(back) > 0 {
+					w.Header().Set("Retry-After", strconv.Itoa(int((time.Until(back)+time.Second-1)/time.Second)))
+				}
+			}
+			failTo(w, kept, from, call.Status, call.Error)
+			break
+		}
 		if hw.refused && !hw.passing && from == provider.Anthropic && hw.handBack() {
 			// nobody is left, and the agent speaks Anthropic's Messages:
 			// it has the refusal as the vendor said it, stop_reason
@@ -4032,6 +4063,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// same (#1425). The account isn't at fault, and doesn't rest
 			call.Status = turnedAwayStatus
 			failTo(w, kept, from, call.Status, call.Error)
+		} else if !hw.passing && hw.failed() && !hw.refused && goneOrSignedOut(failureOf(c, hw.code(), hw.errBody())) {
+			// every one asked was gone or signed out, this one last: the
+			// agent is told its words at a status that says neither "try
+			// again in a moment" nor "run /login" (goneTold), which no
+			// wait or login of the agent's mends. The try, its rest and
+			// the usage row keep the vendor's own status and words
+			failTo(w, kept, from, goneTold(hw.code(), hw.errBody()), signInInMagpie(call.Error))
 		} else if f := failure(call.Status, []byte(call.Error)); other != nil && !hw.passing && call.Status >= 400 && (f == failQuota || f == failCredit) {
 			// the last one left is out of its allowance, but one before it
 			// failed otherwise: the agent is told that one's error, not
@@ -4136,9 +4174,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// (offline.go): told so, and it doesn't rest
 				try.Fail = failOffline
 			}
-			if try.Fail == failVerify && !held || strictAlone {
+			if (try.Fail == failVerify || try.Fail == failGone) && !held || strictAlone {
 				// the last one left rests too, for the app to show and the
-				// next requests to be held
+				// next requests to be held; one gone (failGone), so the
+				// next requests ask the others first and someone is told
 				rest := s.restAfter(c, call.Status, hw.header, []byte(call.Error))
 				try.Rest = &rest
 			}
@@ -4954,7 +4993,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// vendor's (Muse Spark's "rs_…:rs_…"), to an upstream that checks
 		// them (echo_ts)
 		if validatesItemIDs(p) || !s.fits(p.ID, itemIDsRefused(model), proto) {
-			body = plainItemIDs(body)
+			// and a call's call_id over the 64 OpenAI's schema takes,
+			// another provider's in the history, bound as the ChatGPT
+			// backend's are (boundCallIDs): a call and its output alike
+			body = plainItemIDs(boundCallIDs(body))
 		}
 		// xAI's API turns away a tool_choice with no tools beside it ("A
 		// tool_choice was set on the request but no tools were specified"),
@@ -5301,12 +5343,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				continue
 			}
 		}
-		if len(fs) == 0 && len(ms) == 0 && proto == provider.Responses && itemIDRefusal.Match(b) {
+		if len(fs) == 0 && len(ms) == 0 && proto == provider.Responses && (itemIDRefusal.Match(b) || callIDRefusal.Match(b)) {
 			// and an input item's id with a character OpenAI's don't
-			// have, which a relay in front of OpenAI turns away as it
-			// does (echo_ts): asked once more with ids it takes, and so
-			// from then on
-			if nb := plainItemIDs(body); !bytes.Equal(nb, body) {
+			// have, or a call_id longer than it takes, which a relay in
+			// front of OpenAI turns away as it does (echo_ts): asked once
+			// more with ids it takes, and so from then on
+			if nb := plainItemIDs(boundCallIDs(body)); !bytes.Equal(nb, body) {
 				refused = append(refused, itemIDsRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
@@ -5462,7 +5504,8 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	u.RequestID = requestID(res.Header)
 	if res.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		msg := p.Explain(p.Name+": "+provider.APIError(b, res.Status), res.StatusCode, b)
+		// a call id magpie cut down named as the client sent it (boundCallIDs)
+		msg := p.Explain(p.Name+": "+provider.UnboundCallIDsIn(provider.APIError(b, res.Status)), res.StatusCode, b)
 		if wrongEndpoint(res.StatusCode, b) {
 			s.markUnfit(p.ID, model, proto)
 			if len(s.usable(p, model)) > 0 {
@@ -6188,6 +6231,20 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			// been tried with it
 			body = withoutLoneToolChoice(body)
 		}
+		if to == provider.Responses && (validatesItemIDs(p) || !s.fits(p.ID, itemIDsRefused(model), to)) {
+			// a call's call_id longer than the 64 OpenAI's schema takes,
+			// which Copilot, OpenAI and the relays in front of them turn
+			// the whole request away over ("Invalid 'input[2].call_id':
+			// string too long", Copilot 2026-11-12: a Claude Code
+			// session's compaction failed on it, and the session was
+			// stuck): another provider's in the history. Bound as
+			// provider.BoundCallID has it, a call and its output alike,
+			// every turn, for an upstream known to check (validatesItemIDs)
+			// or that refused one before; another Responses upstream may
+			// carry state in a long call_id (upstream b3cd16865: a Gemini
+			// relay's thought signature), which goes back as it came
+			body = boundCallIDs(body)
+		}
 		if to == provider.Chat && req.WebSearch && p.IsRemoteMagpie() {
 			// the other magpie searches for it (search_remote.go)
 			body = withFields(body, map[string]any{"web_search_options": map[string]any{}})
@@ -6284,6 +6341,18 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			s.markUnfit(p.ID, offRefused(model), to)
 			req = thinkingBackOn(p, model, req)
 			continue
+		}
+		if to == provider.Responses && badRequest(res.StatusCode) && callIDRefusal.Match(b) && s.fits(p.ID, itemIDsRefused(model), to) {
+			// a call_id over the 64 turned away by an upstream magpie
+			// couldn't tell checks them (a relay in front of OpenAI):
+			// asked again with call ids bound, and so from then on. One
+			// with no call_id to bind is not asked again, nor one refused
+			// so after the mark: the body is built anew each time round,
+			// and asked again unmended it would go round for good
+			if nb := boundCallIDs(body); !bytes.Equal(nb, body) {
+				s.markUnfit(p.ID, itemIDsRefused(model), to)
+				continue
+			}
 		}
 		if res.StatusCode == http.StatusBadRequest && thinkingNeededRefusal.Match(b) && s.fits(p.ID, thinkingNeeded(model), to) {
 			if _, off := withThinkingEnabled(body); to == provider.Anthropic && off || to != provider.Anthropic && (req.ThinkOff || req.Effort == "" || offEffort(req.Effort)) {
@@ -7004,7 +7073,8 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	u.RequestID = requestID(res.Header)
 	if res.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		msg := p.Explain(p.Name+": "+provider.APIError(b, res.Status), res.StatusCode, b)
+		// a call id magpie cut down named as the client sent it (boundCallIDs)
+		msg := p.Explain(p.Name+": "+provider.UnboundCallIDsIn(provider.APIError(b, res.Status)), res.StatusCode, b)
 		if wrongEndpoint(res.StatusCode, b) {
 			msg += wrongAPINote(p, model, res, b)
 		}
@@ -7310,11 +7380,25 @@ func build(proto provider.Protocol, r *Request, model, host string, rejectTemp b
 // reasoning apart, so a <think> at the head of its text is the model's
 // words, not a block of thinking to take out (Qoder's, #2634).
 func decoderFor(p provider.Provider, proto provider.Protocol) func(data string, emit func(Event)) error {
+	dec := decoder(proto)
 	if proto == provider.Chat && p.IsPlugin() {
 		d := &chatDecoder{past: true}
-		return d.decode
+		dec = d.decode
 	}
-	return decoder(proto)
+	if proto != provider.Chat && proto != provider.Responses {
+		return dec
+	}
+	// a call the reply names by an id magpie cut down for it
+	// (provider.BoundCallID: a call_id over the 64 OpenAI's schema takes)
+	// is told to the client by the id the client sent
+	return func(data string, emit func(Event)) error {
+		return dec(data, func(ev Event) {
+			if ev.Kind == KToolStart {
+				ev.ID = provider.UnboundCallID(ev.ID)
+			}
+			emit(ev)
+		})
+	}
 }
 
 func decoder(proto provider.Protocol) func(data string, emit func(Event)) error {
