@@ -74,6 +74,20 @@ func TestClaudeCallersWorkDirItCannotEnterIsNotUsed(t *testing.T) {
 			}
 			return dir
 		}},
+		{"a folder of ours others may enter but it may not", func(t *testing.T) string {
+			dir := filepath.Join(t.TempDir(), "others")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o011); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			if !cannotEnter(dir) {
+				t.Fatalf("%s (0011) can be entered", dir)
+			}
+			return dir
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			shut := c.folder(t)
@@ -210,6 +224,28 @@ func TestClaudeStartFailingElseIsNotSaidAsTheFolder(t *testing.T) {
 	}
 	if cannotEnter(work) {
 		t.Fatalf("magpie's folder %s can't be entered", work)
+	}
+	if ran {
+		t.Fatal("Claude Code ran")
+	}
+}
+
+// A start refused "permission denied" for the program itself (its
+// interpreter not executable), in a folder it can enter, is not said as
+// the folder.
+func TestClaudeProgramDeniedIsNotSaidAsTheFolder(t *testing.T) {
+	code, msg, body, _, ran := claudeStartIn(t, nil, func(ran string) string {
+		interp := filepath.Join(filepath.Dir(ran), "notexec")
+		if err := os.WriteFile(interp, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return "#!" + interp + "\n"
+	})
+	if strings.Contains(msg, "working directory") || strings.Contains(body, "working directory") {
+		t.Fatalf("answered %d %q: %s", code, msg, body)
+	}
+	if !strings.Contains(msg, "permission denied") {
+		t.Fatalf("answered %d %q, want the start's own permission denied", code, msg)
 	}
 	if ran {
 		t.Fatal("Claude Code ran")
