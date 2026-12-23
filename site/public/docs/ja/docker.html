@@ -98,34 +98,35 @@
     <p>イメージに入っているのはターミナル専用ビルドの magpie で、Debian 12 slim をベースに、コンテナ内でターミナルを使うための bash と、一部のサブスクリプションのサインインに必要な CLI（Cursor、Devin、Grok Build）をインストールするための curl を含みます。コマンドを指定しなければ <code>magpie serve</code>（ゲートウェイのみ）を実行します。コンテナ内には設定するエージェントがないので、ここでの magpie はゲートウェイです。それを使うエージェントはほかのマシンで動きます。</p>
 
     <h2 id="run"><a class="anchor" href="#run">起動する</a></h2>
-    <p>ブラウザ UI 付きで、再起動しても変わらないページ用のキーを渡し、両方のポートをホストのループバックだけに公開して起動します。</p>
+    <p>ブラウザ UI 付きで、再起動しても変わらないページ用のキー（1 行目が表示するので控えておきます）を渡し、両方のポートをホストのループバックだけに公開して起動します。</p>
     <div class="code">
       <span class="lang">Shell</span>
       <button class="copy" data-copy="ex-run">コピー</button>
-      <pre id="ex-run">docker run -d --name magpie --restart unless-stopped \
+      <pre id="ex-run">KEY=$(openssl rand -hex 16); echo "$KEY"
+docker run -d --name magpie --restart unless-stopped \
   -p 127.0.0.1:3425:3425 -p 127.0.0.1:3430:3430 \
-  -e MAGPIE_WEB_KEY=$(openssl rand -hex 16) \
+  -e MAGPIE_WEB_KEY="$KEY" \
   -v magpie-config:/config \
   ghcr.io/yetone/magpie:latest web --addr 0.0.0.0:3430 --no-open
 
 docker logs magpie</pre>
     </div>
-    <p>ログにキー付きのページのアドレスが出ます。</p>
+    <p>ログにページのアドレスが出ます。キーは先頭 4 文字だけです。ログは残り、あなた以外も読むからです。</p>
     <div class="code">
       <span class="lang">出力</span>
-      <pre>● magpie web on http://127.0.0.1:3430/?k=0f3c9a1e…
-  on the network http://172.17.0.2:3430/?k=0f3c9a1e…
+      <pre>● magpie web on http://127.0.0.1:3430/?k=0f3c…
+  on the network http://172.17.0.2:3430/?k=0f3c…
   these are the container's own addresses: other machines use the host's, and MAGPIE_PUBLIC_URL=http://&lt;host&gt;:&lt;port&gt; puts it here
 ! anyone with the link can change magpie and see its keys, and the network carries it unencrypted
-  the link carries MAGPIE_WEB_KEY · gateway http://127.0.0.1:3425 · Ctrl-C to stop</pre>
+  the link carries MAGPIE_WEB_KEY, shown by its first 4 characters (open ?k=&lt;MAGPIE_WEB_KEY&gt;) · gateway http://127.0.0.1:3425 · Ctrl-C to stop</pre>
     </div>
     <div class="callout"><b>コンテナの外のエージェントにはゲートウェイキーが必要です。</b>コンテナ内ではどんなキーでも通ります。ホストやほかのマシンからのリクエストは、有効なゲートウェイキーがあるときだけ応答され、ないものは 401 になります。<a href="#share">ゲートウェイキー</a>の手順で作ってください。<code>-p</code> の <code>127.0.0.1:</code> はポートをホストだけに置きます。ほかのマシンから届くようにするには、それを外すか、ホストの LAN や VPN のアドレスにします。</div>
     <p><code>web --addr 0.0.0.0:3430 --no-open</code> を付けなければコンテナはゲートウェイだけを動かし、設定はコンテナ内のターミナルから行います（<code>docker exec -it magpie magpie provider add …</code>）。名前付きボリュームの代わりにフォルダを <code>/config</code> にバインドマウントすることもできます。uid 65532 が書き込める必要があります：<code>sudo chown -R 65532:65532 /volume1/docker/magpie/config</code>。</p>
 
     <h2 id="web"><a class="anchor" href="#web">ブラウザ UI</a></h2>
-    <p>ログのリンクを開きます。リンクのキーは cookie に置き換わり、アドレスから消えます。キーなしで開いたページは拒否されます（401）。<code>MAGPIE_WEB_KEY</code>（英数字か <code>- . _ ~</code> で 16 文字以上。<code>openssl rand -hex 16</code> で作れます）を設定すると、再起動してもキーは変わらず、ブラウザは 400 日サインインしたままです。設定しなければ起動のたびに新しいキーができ、cookie はそのブラウザセッションの間だけ有効です。</p>
+    <p><code>http://127.0.0.1:3430/?k=</code> の後ろに作ったキーを付けて開きます。リンクのキーは cookie に置き換わり、アドレスから消えます。キーなしで開いたページは拒否され（401）、キーを貼り付ける欄が出ます。<code>MAGPIE_WEB_KEY</code>（英数字か <code>- . _ ~</code> で 16 文字以上。<code>openssl rand -hex 16</code> で作れます）を設定すると、再起動してもキーは変わらず、ブラウザは 400 日サインインしたままです。変えるまで magpie を開けるキーなので、ログには先頭 4 文字しか出ません。設定しなければ起動のたびに新しいキーができ、ログには完全なリンクが出て、cookie はそのブラウザセッションの間だけ有効です。</p>
     <p>ページは<b>ゲートウェイモード</b>で開きます：<span class="ui">プロバイダ</span>、<span class="ui">ゲートウェイ</span>、<span class="ui">ルーティング</span>、<span class="ui">使用量</span>、<span class="ui">プラグイン</span>、<span class="ui">設定</span>だけで、コンテナにはエージェントがないのでエージェント、セッション、ライブラリはありません。<span class="ui">設定</span> → <span class="ui">一般</span> → <span class="ui">ゲートウェイモード</span>でオフにできます。</p>
-    <p>NAS や SSH で入るサーバーでは、3430 を公開せずにトンネル経由でページを開きます：<code>ssh -L 3430:127.0.0.1:3430 you@nas</code> を実行してから、自分のコンピューターでログのリンクを開きます。</p>
+    <p>NAS や SSH で入るサーバーでは、3430 を公開せずにトンネル経由でページを開きます：<code>ssh -L 3430:127.0.0.1:3430 you@nas</code> を実行してから、自分のコンピューターでページのリンクを開きます。</p>
     <div class="callout"><b>リンクを持つ人は誰でも magpie を変更し、そのキーを見られます。</b>3430 はループバックか VPN 上に置いてください。ネットワーク越しなら HTTPS で：<code>MAGPIE_TLS_CERT</code> と <code>MAGPIE_TLS_KEY</code> で magpie に証明書を渡すか、Caddy のような TLS 付きのリバースプロキシの後ろに置きます。</div>
 
     <h2 id="signin"><a class="anchor" href="#signin">サブスクリプションにサインイン</a></h2>

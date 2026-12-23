@@ -125,12 +125,13 @@ func answers(addr string) bool {
 
 // printWeb prints where a started page is, and what its link carries.
 func printWeb(w *gui.Web) {
-	fmt.Println(green.Render("●"), "magpie web on", bold.Render(w.Link))
+	at := strings.Index(w.Link, "/?k=")
+	key := keyShown(w.Link[at:])
+	fmt.Println(green.Render("●"), "magpie web on", bold.Render(w.Link[:at]+key))
 	if l := tlsLine(); l != "" {
 		fmt.Println(l)
 	}
 	host, port, _ := net.SplitHostPort(w.Addr)
-	key := w.Link[strings.Index(w.Link, "/?k="):]
 	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
 		for _, l := range gui.NetworkLinks(port, key) {
 			fmt.Println(muted.Render("  on the network"), l)
@@ -144,9 +145,24 @@ func printWeb(w *gui.Web) {
 	}
 	carries := "this run's key (MAGPIE_WEB_KEY keeps one across runs)"
 	if os.Getenv("MAGPIE_WEB_KEY") != "" {
-		carries = "MAGPIE_WEB_KEY"
+		carries = "MAGPIE_WEB_KEY, shown by its first 4 characters (open ?k=<MAGPIE_WEB_KEY>)"
 	}
 	fmt.Println(muted.Render("  the link carries " + carries + " · gateway " + advertisedURL() + " · Ctrl-C to stop"))
+}
+
+// keyShown is what the banner prints of a page's "/?k=…": a run's own key
+// whole, as it goes with the run, but a MAGPIE_WEB_KEY's first 4
+// characters alone. That key outlives the run, and the banner lands in a
+// service's or a container's log, where whoever reads it would have the
+// page and every key behind it until the key is changed.
+func keyShown(q string) string {
+	if os.Getenv("MAGPIE_WEB_KEY") == "" {
+		return q
+	}
+	if n := len("/?k=") + 4; len(q) > n {
+		return q[:n] + "…"
+	}
+	return "/?k=…"
 }
 
 // lanWarning is said wherever the page is served on the network.

@@ -1,6 +1,11 @@
 package cli
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/yetone/magpie/internal/gui"
+)
 
 // magpie web on loopback behind a reverse proxy (#1479) prints the proxy's
 // link with the key when told the proxy's address, so nobody joins
@@ -52,5 +57,62 @@ func TestWebSamePort(t *testing.T) {
 		if got := samePort(c.a, c.b); got != c.want {
 			t.Errorf("samePort(%q, %q) = %v", c.a, c.b, got)
 		}
+	}
+}
+
+// The start-up banner goes into a service's or a container's log, which
+// outlives the run. A MAGPIE_WEB_KEY outlives it too, so every link the
+// banner prints (the page's, the network's, the proxy's) names it by its
+// first 4 characters; a run's own key, gone with the run, is printed
+// whole, as the link is the only way in. One fixed key is shaped like a
+// run's (32 hex digits, what `openssl rand -hex 16` makes), so the banner
+// can't tell them apart by their look.
+func TestWebBannerHidesAFixedKey(t *testing.T) {
+	const run = "0123456789abcdef0123456789abcdef"
+	for _, c := range []struct {
+		name, addr, public, proxy, want string
+	}{
+		{"network", "0.0.0.0:3430", "http://192.168.1.20:3425", "", "  on the network http://192.168.1.20:3430/?k="},
+		{"proxy", "127.0.0.1:3430", "", "https://magpie.example.com", "  through your proxy https://magpie.example.com/?k="},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("MAGPIE_PUBLIC_URL", c.public)
+			t.Setenv("MAGPIE_WEB_URL", c.proxy)
+			banner := func(env, key string) string {
+				t.Setenv("MAGPIE_WEB_KEY", env)
+				out, _ := stdoutOf(t, func() error {
+					printWeb(&gui.Web{Addr: c.addr, Link: "http://127.0.0.1:3430/?k=" + key})
+					return nil
+				})
+				return out
+			}
+
+			for _, fixed := range []string{"keep0123456789-fixed.web_key~", "fe110123456789abcdef0123456789ab"} {
+				out := banner(fixed, fixed)
+				if strings.Contains(out, fixed[:5]) {
+					t.Errorf("MAGPIE_WEB_KEY %s printed past its first 4 characters:\n%s", fixed[:4], out)
+				}
+				shown := "?k=" + fixed[:4] + "…"
+				for _, l := range []string{"magpie web on http://127.0.0.1:3430/?k=", c.want} {
+					if !strings.Contains(out, l+fixed[:4]+"…\n") {
+						t.Errorf("no %q naming MAGPIE_WEB_KEY %s by its first 4 characters:\n%s", l, fixed[:4], out)
+					}
+				}
+				if n, hidden := strings.Count(out, "?k="), strings.Count(out, shown); n != 3 || hidden != 2 {
+					// two links and the line saying how to open one
+					t.Errorf("%d ?k= in the banner, %d of them %s, want 3 and 2:\n%s", n, hidden, shown, out)
+				}
+				if !strings.Contains(out, "?k=<MAGPIE_WEB_KEY>") {
+					t.Errorf("the banner doesn't say how to open the page with MAGPIE_WEB_KEY:\n%s", out)
+				}
+			}
+
+			out := banner("", run)
+			for _, l := range []string{"magpie web on http://127.0.0.1:3430/?k=", c.want} {
+				if !strings.Contains(out, l+run+"\n") {
+					t.Errorf("no %q with this run's whole key:\n%s", l, out)
+				}
+			}
+		})
 	}
 }

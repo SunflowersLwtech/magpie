@@ -73,6 +73,52 @@ func TestWebKey(t *testing.T) {
 	}
 }
 
+// With MAGPIE_WEB_KEY the start-up banner prints the key's first 4
+// characters alone (keyShown in internal/cli), so the link it printed is
+// turned away. That answer, and the one to a request without the cookie,
+// say to open ?k=<MAGPIE_WEB_KEY>, and never show the key, instead of
+// sending the reader back to the same link. A run's own key is printed
+// whole, and the app's page has a key of its own beside a MAGPIE_WEB_KEY
+// in its environment, so theirs still point to the printed link.
+func TestWebTurnedAwayNamesAFixedKey(t *testing.T) {
+	const fixed = "keep0123456789-fixed.web_key~"
+	answer := func(key, path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		webHandler("3430", key, webCookieAge, http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: %d, want 401", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	// the banner's link as printed, as copied without its "…", and the
+	// page's own fetch without the cookie
+	cut := []string{"/?k=" + url.QueryEscape(fixed[:4]+"…"), "/?k=" + fixed[:4], "/api/state"}
+
+	t.Setenv("MAGPIE_WEB_KEY", fixed)
+	for _, p := range cut {
+		body := answer(fixed, p)
+		if !strings.Contains(body, "?k=<MAGPIE_WEB_KEY>") || strings.Contains(body, "use the link it printed") || strings.Contains(body, "it carries the key") {
+			t.Errorf("%s with MAGPIE_WEB_KEY isn't told to open ?k=<MAGPIE_WEB_KEY>: %q", p, body)
+		}
+		if strings.Contains(body, fixed[:5]) {
+			t.Errorf("%s with MAGPIE_WEB_KEY is shown the key past its first 4 characters: %q", p, body)
+		}
+	}
+
+	for _, c := range []struct{ name, env, key string }{
+		{"a run's own key", "", "0123456789abcdef0123456789abcdef"},
+		{"the app's page", fixed, "app0123456789abcdef-own"},
+	} {
+		t.Setenv("MAGPIE_WEB_KEY", c.env)
+		for _, p := range []string{"/?k=nope", "/api/state"} {
+			if body := answer(c.key, p); !strings.Contains(body, "printed when it started") || strings.Contains(body, "?k=<MAGPIE_WEB_KEY>") {
+				t.Errorf("%s, %s: not sent to the printed link: %q", c.name, p, body)
+			}
+		}
+	}
+}
+
 // #2033 (321sssrt-bit): the sign-in cookie is the last Chrome drops when
 // other services on the same host fill its cookie limit; a browser that
 // holds two cookies of the page's name, a stale one sent first, still gets
