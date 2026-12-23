@@ -259,8 +259,11 @@ the move Claude Code makes to hand over a message that arrived mid-call
 (`isMcpCallMovableWithoutTimer` reads the same value). A value set in
 magpie's environment stays. `TestClaudeRunWaitsOnToolCalls` holds it, by
 `-p` and by the interactive mode, and `TestClaudeToolWaitVarsReachWSL`
-that a run in WSL is handed them. The one-off runs (warm-up, `/usage`,
-model test) make no MCP calls and don't set them.
+that a run in WSL is handed them. Those stand a script in for
+`claude-tui-helper`; `TestShimHandsOnToolWaits` (`internal/claudetui`)
+holds that the helper hands them on to Claude Code (`childEnv`), and to
+the `-p` run one that doesn't come up becomes. The one-off runs (warm-up,
+`/usage`, model test) make no MCP calls and don't set them.
 
 Measured on Claude Code 2.1.310 (linux-x64, the release manifest's
 SHA-256), started through this build's `claude-tui-helper` and

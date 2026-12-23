@@ -82,6 +82,7 @@ func fakeTrust(r *bufio.Reader) {
 
 func fakeClaude(args []string) {
 	if slices.Contains(args, "-p") {
+		fakeEnv("env-p")
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
 			fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"result":"print mode"}` + "\n")
@@ -113,6 +114,7 @@ func fakeClaude(args []string) {
 	}
 	// what it was started with, for the test to read
 	_ = os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "args"), []byte(strings.Join(args, "\n")), 0o600)
+	fakeEnv("env")
 	fmt.Print("\r\n❯ ")
 	// the prompt's words; an image file's path pasted alone is read a
 	// moment later and becomes "[Image #<n>:<its bytes>]" where the
@@ -182,6 +184,20 @@ func fakeClaude(args []string) {
 		f.Close()
 		fmt.Print("\r\n❯ ")
 	}
+}
+
+// fakeEnv writes the fake's variables for magpie's MCP calls into name in
+// its config folder, for the test to read.
+func fakeEnv(name string) {
+	var mcp []string
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(e, "CLAUDE_CODE_MCP_") {
+			mcp = append(mcp, e)
+		}
+	}
+	cfg := os.Getenv("CLAUDE_CONFIG_DIR")
+	_ = os.MkdirAll(cfg, 0o700)
+	_ = os.WriteFile(filepath.Join(cfg, name), []byte(strings.Join(mcp, "\n")), 0o600)
 }
 
 // shim runs the shim on the fake Claude Code with pargs, says lines on its
@@ -531,5 +547,37 @@ func TestShimInWSL(t *testing.T) {
 	}
 	if len(wslenv) != 1 || wslenv[0] != "WSLENV=CLAUDE_CONFIG_DIR/p:TERM" {
 		t.Fatalf("WSLENV %q", wslenv)
+	}
+}
+
+// The Claude Code the helper starts is handed what the gateway sets for a
+// turn's MCP calls (claudeToolWaitVars), interactive or as the -p run one
+// that doesn't come up becomes. Without them it moves a call still running
+// after 120s to the background and goes on without its result. The
+// gateway's tests stand a script in for this helper, so only this test
+// holds the helper to it (the review on #7, issuecomment-7988857863).
+func TestShimHandsOnToolWaits(t *testing.T) {
+	wait := []string{"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0"}
+	for _, c := range []struct {
+		name, file string
+		env        []string
+		lines      int
+	}{
+		{"interactive", "env", nil, 3},
+		{"-p after a failed start", "env-p", []string{"FAKE_FAIL=1"}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			runShim(t, append(slices.Clone(wait), c.env...), append([]string{fakePath(t)}, pArgs...), []string{"hello"}, c.lines)
+			b, err := os.ReadFile(filepath.Join(os.Getenv("MAGPIE_TUI_TEST_CFG"), c.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Split(string(b), "\n")
+			for _, e := range wait {
+				if !slices.Contains(got, e) {
+					t.Errorf("Claude Code wasn't handed %s: it had %q", e, got)
+				}
+			}
+		})
 	}
 }
