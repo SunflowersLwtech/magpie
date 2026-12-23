@@ -241,6 +241,39 @@ not answered magpie's initialize request in 10s" (#4504). A helper that
 answers nothing even then is ended, the mark is written, and `start`
 starts the turn again as `-p`.
 
+A turn's run also waits on magpie's MCP calls for as long as the caller's
+tool takes (`claudeToolWaitVars`, `withToolWait` in `startRun`, #6034):
+`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` and
+`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`. The caller runs the tools and has
+its own timeouts. Interactive Claude Code otherwise moves a call still
+running after 120s to the background ("is still running after 120s. It was
+moved to the background as task …") and its model goes on without the
+result. magpie's reply for the turn ended at that call, so a call the
+model makes next is told to no client and never runs; it too is moved to
+the background 120s later, under a task id only the run knows, and the
+first call's result, once in, waits for that second move before the model
+reads it. `-p` moves a call only with `CLAUDE_AUTO_BACKGROUND_TASKS=1`.
+Claude Code also aborts a call that sent nothing for 30 minutes, and
+magpie's calls send nothing until the caller answers. `0` also turns off
+the move Claude Code makes to hand over a message that arrived mid-call
+(`isMcpCallMovableWithoutTimer` reads the same value). A value set in
+magpie's environment stays. `TestClaudeRunWaitsOnToolCalls` holds it, by
+`-p` and by the interactive mode, and `TestClaudeToolWaitVarsReachWSL`
+that a run in WSL is handed them. The one-off runs (warm-up, `/usage`,
+model test) make no MCP calls and don't set them.
+
+Measured on Claude Code 2.1.310 (linux-x64, the release manifest's
+SHA-256), started through this build's `claude-tui-helper` and
+`claude-mcp-helper` with a turn's arguments, against a fake Anthropic API
+and a fake MCP callback on 127.0.0.1 that answers the first call after
+150s and no other: with neither variable set, at 122s the model was told
+the call was moved to the background and made a second call at once; the
+first call's result came at 152s and the model's next request was at
+242s, carrying the second call's own move and no answer to it. With both
+at `0`, the model made no request from 2s to 152s and the next one
+carried the result, with no second call. `-p` with neither set did as
+with `0`.
+
 ## Why turns go on in one run
 
 A run started anew is told the whole conversation in one user message
@@ -977,6 +1010,7 @@ go test -tags nogui ./internal/gateway/ -run '^TestClaudeRunsNamesEachProcess$' 
 go test -tags nogui ./internal/settings/ -run '^TestClaudeRunsMostIsMachineLocal$' -count=1
 go test -tags nogui ./internal/gateway/ -run 'ClaudeSubscriptionRunsTheDownloaded|ClaudeSubscriptionWithoutClaudeCode|ClaudeRewritten|LostMedia|ImagesTakenOut|RunLetGoWhenTheClientRewrote|ClaudeSessionTempFiles|ClaudeLetGo|ClaudeSessionFiles|ClaudeOldSessions|ClaudeSubscriptionReplySaysTheAllowance|ClaudeAllowanceHeaders|ClaudeForksAnsweringTheLeadsCalls|ClaudeTurnGivenUpOn|ClaudeToolResultsGivenUpOn|ClaudePromptMarksEarlierTurns|ClaudeHistoryCachedAcrossNewRuns|ClaudeUnloadableSession|ClaudeEndedRunSaysWhy|ClaudeIdle|ClaudeSideQuestion|ClaudeNoRunSaysWhy|ClaudeToolResultsNoRunSaysWhy|ClaudePromptToldUserText|ClaudePromptKeepsInstructions|ClaudeToolResultsGoOnWithTheUsersWords|ClaudeToolResultsKeepInstructions|ToolResultKeepsUserTextSentMidTurn|ClaudeTextToolCalls|ClaudeTextCallsHoldsOnlyTheLine|ClaudePromptSaysPastCallsAreARecord' -count=1
 go test -tags nogui ./internal/gateway/ -run 'TestClaudeTaskNotification|TestWithTaskNotices|TestClaudeTurnToldTheTaskNotification' -count=1
+go test -tags nogui ./internal/gateway/ -run '^(TestClaudeRunWaitsOnToolCalls|TestClaudeToolWaitVarsReachWSL)$' -count=1
 ```
 
 `claude_rewritten_test.go` has a case for each relaxation and one for each
