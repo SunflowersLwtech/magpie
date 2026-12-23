@@ -98,34 +98,35 @@
     <p>镜像里是 magpie 的纯终端版本，基于 Debian 12 slim，带 bash，方便在容器里开终端，也带 curl，用来安装部分订阅登录时需要的 CLI（Cursor、Devin、Grok Build）。不指定命令时运行 <code>magpie serve</code>（只有网关）。容器里找不到需要配置的 Agent，所以这里的 magpie 是一个网关：用它的 Agent 运行在别的机器上。</p>
 
     <h2 id="run"><a class="anchor" href="#run">运行</a></h2>
-    <p>带 Web 界面运行，给页面一个重启后不变的 key，两个端口都只发布在宿主机的回环地址上：</p>
+    <p>带 Web 界面运行，给页面一个重启后不变的 key（第一行会打印它，记下来），两个端口都只发布在宿主机的回环地址上：</p>
     <div class="code">
       <span class="lang">Shell</span>
       <button class="copy" data-copy="ex-run">复制</button>
-      <pre id="ex-run">docker run -d --name magpie --restart unless-stopped \
+      <pre id="ex-run">KEY=$(openssl rand -hex 16); echo "$KEY"
+docker run -d --name magpie --restart unless-stopped \
   -p 127.0.0.1:3425:3425 -p 127.0.0.1:3430:3430 \
-  -e MAGPIE_WEB_KEY=$(openssl rand -hex 16) \
+  -e MAGPIE_WEB_KEY="$KEY" \
   -v magpie-config:/config \
   ghcr.io/yetone/magpie:latest web --addr 0.0.0.0:3430 --no-open
 
 docker logs magpie</pre>
     </div>
-    <p>日志里给出带 key 的页面地址：</p>
+    <p>日志里给出页面地址，key 只显示前 4 个字符：日志会留下来，看到它的也不只你一个人。</p>
     <div class="code">
       <span class="lang">输出</span>
-      <pre>● magpie web on http://127.0.0.1:3430/?k=0f3c9a1e…
-  on the network http://172.17.0.2:3430/?k=0f3c9a1e…
+      <pre>● magpie web on http://127.0.0.1:3430/?k=0f3c…
+  on the network http://172.17.0.2:3430/?k=0f3c…
   these are the container's own addresses: other machines use the host's, and MAGPIE_PUBLIC_URL=http://&lt;host&gt;:&lt;port&gt; puts it here
 ! anyone with the link can change magpie and see its keys, and the network carries it unencrypted
-  the link carries MAGPIE_WEB_KEY · gateway http://127.0.0.1:3425 · Ctrl-C to stop</pre>
+  the link carries MAGPIE_WEB_KEY, shown by its first 4 characters (open ?k=&lt;MAGPIE_WEB_KEY&gt;) · gateway http://127.0.0.1:3425 · Ctrl-C to stop</pre>
     </div>
     <div class="callout"><b>容器外的 Agent 需要网关密钥。</b>在容器里任何 key 都行。来自宿主机或其他机器的请求只有带上启用的网关密钥才会应答，不带的返回 401：按<a href="#share">网关密钥</a>里的步骤生成一个。<code>-p</code> 里的 <code>127.0.0.1:</code> 让端口只在宿主机上；去掉它，或写成宿主机的局域网或 VPN 地址，其他机器才能访问。</div>
     <p>不加 <code>web --addr 0.0.0.0:3430 --no-open</code> 时容器只跑网关，需要在容器终端里配置（<code>docker exec -it magpie magpie provider add …</code>）。也可以把一个目录绑定挂载到 <code>/config</code> 来代替命名卷，前提是 uid 65532 能写它：<code>sudo chown -R 65532:65532 /volume1/docker/magpie/config</code>。</p>
 
     <h2 id="web"><a class="anchor" href="#web">Web 界面</a></h2>
-    <p>打开日志里的链接。链接里的 key 会换成一个 cookie，并从地址栏里去掉；不带 key 打开会被拒绝（401）。设置了 <code>MAGPIE_WEB_KEY</code>（16 个以上的字母、数字或 <code>- . _ ~</code>；<code>openssl rand -hex 16</code> 可以生成一个）时，重启后 key 不变，浏览器保持登录 400 天。不设置时每次启动都会生成新 key，cookie 只在本次浏览器会话里有效。</p>
+    <p>打开 <code>http://127.0.0.1:3430/?k=</code> 后面接上你生成的 key。链接里的 key 会换成一个 cookie，并从地址栏里去掉；不带 key 打开会被拒绝（401），页面上有一个可以粘贴 key 的输入框。设置了 <code>MAGPIE_WEB_KEY</code>（16 个以上的字母、数字或 <code>- . _ ~</code>；<code>openssl rand -hex 16</code> 可以生成一个）时，重启后 key 不变，浏览器保持登录 400 天；换掉之前它一直能打开 magpie，所以日志里只显示它的前 4 个字符。不设置时每次启动都会生成新 key，日志里打印完整链接，cookie 只在本次浏览器会话里有效。</p>
     <p>这个页面处于<b>网关模式</b>：只有 <span class="ui">供应商</span>、<span class="ui">网关</span>、<span class="ui">路由</span>、<span class="ui">用量</span>、<span class="ui">插件</span>和 <span class="ui">设置</span>，没有 Agent、会话和资源库，因为容器里没有 Agent。<span class="ui">设置</span> → <span class="ui">常规</span> → <span class="ui">网关模式</span> 可以关掉它。</p>
-    <p>NAS 或通过 SSH 访问的服务器上，用隧道打开页面，不要发布 3430：<code>ssh -L 3430:127.0.0.1:3430 you@nas</code>，然后在自己电脑上打开日志里的链接。</p>
+    <p>NAS 或通过 SSH 访问的服务器上，用隧道打开页面，不要发布 3430：<code>ssh -L 3430:127.0.0.1:3430 you@nas</code>，然后在自己电脑上打开页面链接。</p>
     <div class="callout"><b>拿到链接的人都能修改 magpie、看到它的密钥。</b>让 3430 只在回环地址或 VPN 上。要跨网络访问，就用 HTTPS：用 <code>MAGPIE_TLS_CERT</code> 和 <code>MAGPIE_TLS_KEY</code> 给 magpie 一张证书，或者放在带 TLS 的反向代理（如 Caddy）后面。</div>
 
     <h2 id="signin"><a class="anchor" href="#signin">登录订阅</a></h2>
