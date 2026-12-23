@@ -141,12 +141,18 @@ func TestKeyAcrossTheClipIsScrubbed(t *testing.T) {
 // falls in it: a URL's password, which its @ ends, and a private key,
 // which its END line does. The whole text is scrubbed before the cut, not
 // the part kept and a margin, nor the part kept with a split word left out.
+// The key has an RSA-2048 key's 26 lines, 1,821 characters with its line
+// breaks made spaces, so a scrub of the first 2,080 characters or fewer
+// leaves part of it; and what is looked for is the secret's first 12
+// characters, so a cut that keeps 12 of them is seen. A 6-line key looked
+// for by characters 20 to 30 let a 703-character scrub pass (the review on
+// #5, issuecomment-7979388728).
 func TestWholeSecretAcrossTheClipIsScrubbed(t *testing.T) {
 	pw := "Zq7Wm2Xp9KcR4tLv8Hs1Nd6Fb3Gj5Ye0Ua2Ei7Ok9Pw4Ql1Mz8Xr6Tc3Vh5Bn0Sd"
 	line := "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7V" + "n3kQ8pXc2LwT0a"
 	for _, x := range []struct{ name, secret, part string }{
-		{"a URL's password", "https://deploy:" + pw + "@db.example.com/x", pw[20:30]},
-		{"a private key", "-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat(line+"\\n", 6) + "-----END PRIVATE KEY-----", line[20:30]},
+		{"a URL's password", "https://deploy:" + pw + "@db.example.com/x", pw[:12]},
+		{"a private key", "-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat(line+"\\n", 26) + "-----END PRIVATE KEY-----", line[:12]},
 	} {
 		for keep := 1; keep <= min(len(x.secret)+2, 299); keep++ {
 			msg := strings.Repeat("x", 300-keep-1) + " " + x.secret + " and the rest"
