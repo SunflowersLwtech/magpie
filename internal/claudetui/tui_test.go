@@ -534,7 +534,15 @@ func TestShimInWSL(t *testing.T) {
 		t.Fatalf("this machine's path %q", got)
 	}
 	t.Setenv(WSLEnv, `{"args":["-d","Ubuntu"],"projects":"x"}`)
-	t.Setenv("WSLENV", "CLAUDE_CONFIG_DIR/p")
+	// a turn's run as the gateway hands it to the helper for WSL
+	// (claudeCLI.env): the MCP tool-wait variables set and named in
+	// WSLENV, which is all a Claude Code in WSL is given. Without them it
+	// moves a call still running after 120s to the background.
+	wait := []string{"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"}
+	for _, k := range wait {
+		t.Setenv(k, "0")
+	}
+	t.Setenv("WSLENV", "CLAUDE_CONFIG_DIR/p:"+strings.Join(wait, ":"))
 	env := childEnv()
 	var wslenv []string
 	for _, e := range env {
@@ -545,8 +553,13 @@ func TestShimInWSL(t *testing.T) {
 			wslenv = append(wslenv, e)
 		}
 	}
-	if len(wslenv) != 1 || wslenv[0] != "WSLENV=CLAUDE_CONFIG_DIR/p:TERM" {
-		t.Fatalf("WSLENV %q", wslenv)
+	for _, k := range wait {
+		if !slices.Contains(env, k+"=0") {
+			t.Errorf("a Claude Code in WSL wasn't handed %s=0", k)
+		}
+	}
+	if len(wslenv) != 1 || wslenv[0] != "WSLENV=CLAUDE_CONFIG_DIR/p:"+strings.Join(wait, ":")+":TERM" {
+		t.Errorf("WSLENV %q", wslenv)
 	}
 }
 
