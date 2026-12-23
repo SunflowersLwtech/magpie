@@ -6,6 +6,10 @@ import "os"
 // the folder is in the user's own %TEMP%, which no one else writes.
 func ownedByMe(os.FileInfo) bool { return true }
 
+// enterable is true on Windows, where folders have ACLs, not mode bits: a
+// caller's folder that is one here is worked in, as before.
+func enterable(string) bool { return true }
+
 // othersCanWrite is false on Windows: Go reports every folder that isn't
 // read-only as 0777 there, ACLs not being mode bits, and the folder is in
 // the user's own %TEMP%.

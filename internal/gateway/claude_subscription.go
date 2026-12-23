@@ -417,17 +417,43 @@ func claudeWorkDir() (string, error) {
 // directory:") write it; "" when they name none, or one that isn't an
 // absolute path to a folder on this computer (a caller elsewhere). The
 // model's own words are not read: what it says is no caller's.
+//
+// It is "" too for a folder here that the user magpie runs as can't enter
+// (enterable): Claude Code can't start in it. A caller running as root in
+// /root, of a gateway whose container has a /root of its own (root's,
+// 0700) and runs magpie as another user, had every try fail: 141 tries
+// of 14 requests, on every account, each "fork/exec <claude>:
+// permission denied" (workDirShut). The run works in magpie's own folder
+// instead, told that the caller's instructions describe where the tools
+// run, as for a caller on another computer.
 func clientWorkDir(req *Request) string {
 	dir := clientNamedWorkDir(req)
 	if dir == "" || !filepath.IsAbs(dir) {
 		return ""
 	}
 	dir = filepath.Clean(dir)
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !enterable(dir) {
 		return ""
 	}
 	return dir
 }
+
+// workDirShut is a run that could not start in its folder, one the user
+// magpie runs as can't enter. Go reports a child that failed to change
+// into its folder as "fork/exec <program>: permission denied", naming the
+// program: it read as Claude Code's binary not being executable, and the
+// 502 it was answered with as the server's trouble, which Claude Code
+// tells as "usually temporary" and every account was tried for, each
+// failing the same. Said as the folder, a 400: no account, nor a try
+// again, starts Claude Code where it can't go.
+type workDirShut struct {
+	dir string
+	err error
+}
+
+func (e *workDirShut) Error() string { return "working directory not accessible: " + e.dir }
+
+func (e *workDirShut) Unwrap() error { return e.err }
 
 // clientNamedWorkDir is the working directory the caller's instructions
 // name, as they write it, wherever it is; "" when they name none.
@@ -780,9 +806,10 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 		args = append(args, "--json-schema", string(cliSchema(req.Format.schema())))
 	}
 	// in the caller's own folder when it says which it is and it is one
-	// here (clientWorkDir): Claude Code tells the model the folder it runs
-	// in as its working directory, and a model told magpie's folder wrote
-	// the caller's files there, through tools that run in the caller's
+	// here it can enter (clientWorkDir): Claude Code tells the model the
+	// folder it runs in as its working directory, and a model told
+	// magpie's folder wrote the caller's files there, through tools that
+	// run in the caller's
 	work := ""
 	if binary.wsl == nil {
 		work = clientWorkDir(req)
@@ -967,6 +994,10 @@ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, 
 	if err != nil {
 		_, _ = stdout.Close(), stderr.Close()
 		b.removeRun(run)
+		if !enterable(work) {
+			log.Printf("claude: Claude Code could not start in %s, which this user can't enter (%v)", work, err)
+			err = &workDirShut{dir: work, err: err}
+		}
 		return nil, nil, err
 	}
 	go func() {
@@ -5024,9 +5055,10 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, from 
 		code := 502
 		var full *claudeFull
 		var refused *cliSchemaRefused
+		var shut *workDirShut
 		if errors.As(err, &full) {
 			code = 503
-		} else if errors.As(err, &refused) {
+		} else if errors.As(err, &refused) || errors.As(err, &shut) {
 			code = 400
 		}
 		return writeError(w, from, code, name+": "+err.Error()), err.Error()
