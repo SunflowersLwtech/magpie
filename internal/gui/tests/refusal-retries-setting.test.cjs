@@ -2,10 +2,11 @@
 // Settings › Models › Replies (DD on Discord: Anthropic's safety filter
 // refused a turn, and magpie asked account after account where Claude Code
 // would have switched to its fallback model): Ask again after a refusal is
-// All at first, says what Never ask again does, and Never ask again saves
-// refusalRetries 0, then All saves null, with the rest of the settings kept
-// and the page not moved by the clicks. In English, Chinese, Traditional
-// Chinese, Japanese and German, 1100 and 420 wide.
+// Never ask again at first, as the fork's default is, says what it does,
+// and All saves refusalRetries -1, then Never ask again saves 0, with the
+// rest of the settings kept and the page not moved by the clicks. In
+// English, Chinese, Traditional Chinese, Japanese and German, 1100 and 420
+// wide.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -86,8 +87,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await page.locator("#replyList").evaluate((l) => l.previousElementSibling.textContent.trim()), w.head);
       const opts = row.locator(".segs button");
       assert.deepEqual(await opts.allTextContents(), [w.never, "1", "2", "3", w.all]);
-      const all = row.locator(".segs button", { hasText: w.all });
-      assert.equal(await all.getAttribute("aria-pressed"), "true", "All at first");
+      const never = row.locator(".segs button", { hasText: w.never });
+      assert.equal(await never.getAttribute("aria-pressed"), "true", "Never ask again at first");
 
       // where the page is, the document and the view the row is in
       const at = () => page.evaluate(() => [scrollX, scrollY, document.querySelector("#refusalRetriesRow").closest(".view").scrollTop]);
@@ -127,21 +128,21 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // to be told apart: the second click goes to that one, as a reader's
       // does, not to one about to be taken away
       await row.evaluate((e) => { e.dataset.before = "1"; });
-      await click(w.never);
+      await click(w.all);
       for (let i = 0; i < 200 && !saved.length; i++) await page.waitForTimeout(50);
       assert.equal(saved.length, 1, "saved once");
-      assert.equal(saved[0].refusalRetries, 0);
+      assert.equal(saved[0].refusalRetries, -1, `All sent as -1: ${JSON.stringify(saved)}`);
       assert.equal(saved[0].noLoopGuard, false, "the row beside it kept");
       assert.equal(saved[0].redact, true, "the rest kept");
       assert.equal(saved[0].lang, lang);
-      await page.waitForFunction((never) => {
+      await page.waitForFunction((all) => {
         const r = document.querySelector("#refusalRetriesRow");
-        return r && !r.dataset.before && r.querySelector(".segs button[aria-pressed=true]")?.textContent === never;
-      }, w.never, { timeout: 10000 });
-      await click(w.all);
+        return r && !r.dataset.before && r.querySelector(".segs button[aria-pressed=true]")?.textContent === all;
+      }, w.all, { timeout: 10000 });
+      await click(w.never);
       for (let i = 0; i < 200 && saved.length < 2; i++) await page.waitForTimeout(50);
       assert.equal(saved.length, 2, `saved again: ${JSON.stringify(saved)}`);
-      assert.ok("refusalRetries" in saved[1] && saved[1].refusalRetries === null, `All sent as null: ${JSON.stringify(saved)}`);
+      assert.equal(saved[1].refusalRetries, 0, `Never ask again sent as 0: ${JSON.stringify(saved)}`);
       assert.deepEqual(moved, [], "the clicks moved nothing");
       assert.deepEqual(errors, []);
     });

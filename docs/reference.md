@@ -1836,10 +1836,12 @@ it as above.
 
 **When the safety filter refuses.** A reply the vendor's safety filter
 refuses before any of it is said rests nobody: it is about what was asked,
-not the account. By default the same request is asked of the model's other
-accounts, then the routing group's other members, until one answers.
-Settings › Models › Replies › *Ask again after a refusal* sets how many more
-are asked: 1, 2 or 3, or *Never ask again*. When nobody else is asked, an
+not the account. By default nobody else is asked: another account of the
+same vendor runs the same filter, refuses the same request, and has it
+counted against it too. Settings › Models › Replies › *Ask again after a
+refusal* sets how many more are asked, the model's other accounts first,
+then the routing group's other members: 1, 2 or 3, or *All* (saved as
+-1). When nobody else is asked, an
 agent on Anthropic's Messages API (Claude Code) gets the refusal as the
 vendor said it, `stop_reason` `refusal` with its category, which Claude Code
 answers by switching to its own fallback model, as it does on Anthropic's

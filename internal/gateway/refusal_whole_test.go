@@ -70,6 +70,7 @@ func TestStreamRefusalAnsweredWholeRestsNobody(t *testing.T) {
 			}
 			t.Run(x.name+"/"+rt.name+"/next answers", func(t *testing.T) {
 				codexSignedIn(t, "b@example.com")
+				refusalRetries(t, -1) // every one left asked again: what the test is about
 				var tried []string
 				chatgptRefusing(t, &tried, refuse)
 				s := New()
@@ -86,6 +87,7 @@ func TestStreamRefusalAnsweredWholeRestsNobody(t *testing.T) {
 			})
 			t.Run(x.name+"/"+rt.name+"/nobody left", func(t *testing.T) {
 				codexSignedIn(t, "b@example.com", "c@example.com")
+				refusalRetries(t, -1) // every one left asked again: what the test is about
 				var tried []string
 				chatgptRefusing(t, &tried, refuse, "acct-2", "acct-3")
 				s := New()

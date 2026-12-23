@@ -2762,6 +2762,14 @@ func callItemIDs(body []byte) []byte {
 // but this value contained additional characters."
 var itemIDRefusal = regexp.MustCompile(`(?s)Invalid 'input\[\d+\]\.id'.{0,1000}?Expected an ID that contains letters, numbers, underscores, or dashes`)
 
+// callIDRefusal is OpenAI's refusal of a call's call_id longer than the 64
+// characters its schema takes, which Copilot and the relays in front of
+// OpenAI pass on as it is: "Invalid 'input[2].call_id': string too long.
+// Expected a string with maximum length 64, but got a string with length
+// 71 instead." (Copilot, 2026-11-12, a Claude Code session's compaction).
+// boundCallIDs mends it as plainItemIDs mends itemIDRefusal's.
+var callIDRefusal = regexp.MustCompile(`Invalid 'input\[\d+\]\.call_id': string too long`)
+
 // itemIDsRefused is how unfit remembers a provider turning away, for
 // model, an input item id with another character in it (plainItemIDs).
 func itemIDsRefused(model string) string { return "item ids\x00" + model }

@@ -161,6 +161,7 @@ func clearRest(key string) {
 	delete(restingUntil.m, key)
 	delete(restingUntil.note, key)
 	restingUntil.Unlock()
+	goneForget(key) // gone again later, it is told again
 	if kept {
 		saveRests() // its rung starts over after a restart too
 	}
@@ -205,6 +206,15 @@ const (
 	// afternoon without anyone acting; the Routing page lifts it at once
 	// (Unrest) for a user whose appeal went through
 	restrictedRest = 2 * time.Hour
+	// goneRest: an account, or a model on one, its vendor says is gone
+	// (goneSaid: Anthropic's organization with its Claude subscription
+	// access turned off) is out until someone mends it there, which no
+	// backoff's minutes bring: the dead account of 2026-12 was asked 4,672
+	// times in 11 days, each refused alike, as a backoff of 10 minutes at
+	// most ran out and it was back in the order. Six hours costs a refused
+	// request every six hours; an answer, or Try now on the Routing page,
+	// brings it back at once
+	goneRest = 6 * time.Hour
 	// slowRests is how many slow starts in a row (restSlow) rest a model
 	// on an account or key, and slowForget how long after the last one
 	// the next starts a new run
@@ -416,6 +426,11 @@ const (
 	// 403 11140, "账号存在异常行为，已被限制使用", #1849) — the next is
 	// asked, and it rests restrictedRest, until the vendor lifts it
 	failRestricted = "restricted"
+	// failGone: the vendor says the account, or the model on it, is gone
+	// until someone mends it there (goneSaid) — the next is asked, it
+	// rests goneRest, is asked again only when nothing else is left, and
+	// someone is told once (goneAlert)
+	failGone = "gone"
 )
 
 // loopErrType is the usage log's ErrType for a reply ended for looping
@@ -469,6 +484,10 @@ func failure(status int, body []byte) string {
 	switch {
 	case restrictedSaid(status, body):
 		return failRestricted
+	case gone(status, body):
+		// before the credit words: Copilot's "Bad credentials" and Zed's
+		// "credits consumed" hold them, and are no balance a top-up mends
+		return failGone
 	case overflowed(status, body):
 		// Kimi's "exceeded model token limit" is the conversation's
 		// length, not the plan's
@@ -782,6 +801,7 @@ func (s *Server) Unrest(key string) bool {
 	delete(restingUntil.note, key)
 	liftedLocked(key, time.Now())
 	restingUntil.Unlock()
+	goneForget(key)
 	if kept {
 		saveRests()
 	}
@@ -802,6 +822,7 @@ func (s *Server) UnrestAll(key string) int {
 			delete(restingUntil.m, k)
 			delete(restingUntil.note, k)
 			liftedLocked(k, now)
+			goneForget(k)
 			n++
 		}
 	}
@@ -1309,6 +1330,10 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	case failRestricted:
 		// out until the vendor lifts it: an appeal, not a wait (#1849)
 		d, r.By = restrictedRest, "restricted"
+	case failGone:
+		// out until someone mends it at the vendor (goneSaid): hours, not
+		// a backoff's minutes; an answer, or Try now, ends it sooner
+		d, r.By = goneRest, "gone"
 	case failVerify:
 		d, r.By = verifyRest, "verify"
 		// the error as the agent was given it, and the link in it
@@ -1381,14 +1406,14 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	}
 	// an account is kept by the agent its usage is asked of: a plugin's
 	// by the plugin's provider ("plugin:grok"), not by "plugin"
-	if a := c.p.Account; a != nil && why != failOther && why != failVerify && why != failRestricted {
+	if a := c.p.Account; a != nil && why != failOther && why != failVerify && why != failRestricted && why != failGone {
 		staleAllowance(a.UsageAgent(), a.User) // ask again what it has left
 		if why == failQuota && a.UsageAgent() == "codex" {
 			// the account Codex is signed in to may be out: the Codex app
 			// greys its Send till it knows magpie is its provider
 			codexMayBeUsedUp(a.User)
 		}
-	} else if a == nil && why != failOther && why != failVerify && why != failRestricted {
+	} else if a == nil && why != failOther && why != failVerify && why != failRestricted && why != failGone {
 		staleKeyAllowance(c.p) // a key that reads its windows, too
 	}
 	r.Until = now.Add(d)
@@ -1410,6 +1435,10 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	// models is the model's limit: the others still answer (WorkBuddy's
 	// "您也可以切换其他模型继续使用", #1669)
 	if pooled || unserved || modelBackoff || why == failQuota && resetsWhen.Match(wordsOf(body)) && otherModels.Match(wordsOf(body)) {
+		id = c.restID()
+	}
+	// a model gone on the account is that model's: its others still answer
+	if why == failGone && goneModel(status, body) {
 		id = c.restID()
 	}
 	// Cline's daily limit of one free model is that model's: its others,
@@ -1468,6 +1497,12 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	if r.Probed {
 		s.probeLater(c.p, r, now)
 	}
+	switch why {
+	case failGone:
+		goneAlert(c, status, provider.APIError(body, http.StatusText(status)), r)
+	case failAuth:
+		authAlert(c, status, provider.APIError(body, http.StatusText(status)))
+	}
 	if unread && id == c.restKey() && id != c.restID() {
 		narrowing.Add(1)
 		go narrowWhenRead(c, r)
@@ -1506,7 +1541,7 @@ func remoteModelRest(c candidate, why string, header http.Header) bool {
 	if !c.p.IsRemoteMagpie() && header.Get(answeredThereHeader) == "" || header.Get(remoteKeyLimitHeader) != "" || header.Get(keyLimitThereHeader) != "" {
 		return false
 	}
-	return why == failQuota || why == failCredit || why == failRate || why == failRestricted || why == failVerify
+	return why == failQuota || why == failCredit || why == failRate || why == failRestricted || why == failVerify || why == failGone
 }
 
 // restSlow counts a slow start — let go for no first token in its group's

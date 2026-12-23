@@ -1024,6 +1024,17 @@ func probeOne(cs []candidate) []candidate {
 	if len(cs) < 2 {
 		return cs
 	}
+	// one resting as gone (failGone) isn't asked while another is left,
+	// resting or not: it is no nearer to answering as its rest ends,
+	// where another's quota or backoff is. Before, the account was the
+	// one back soonest whenever the others' windows were further off, and
+	// was asked at the end of every backoff it had
+	if alive := slices.DeleteFunc(slices.Clone(cs), goneResting); len(alive) > 0 && len(alive) < len(cs) {
+		cs = alive
+		if len(cs) < 2 {
+			return cs
+		}
+	}
 	soonest := -1
 	var until time.Time
 	rests := 0
@@ -2780,11 +2791,16 @@ func (h *holdWriter) handBack() bool {
 
 // refusalAsksAgain says whether a request refused n times by the vendor's
 // safety filter is asked of the next account or member left: as many
-// times as Settings' RefusalRetries says, every one left when it is unset
-// (#248).
+// times as Settings' RefusalRetries says, a negative number every one
+// left (#248), and none when it is unset. Asked again, the same request
+// went to another account of the same vendor, whose filter refused it the
+// same and counted it against that account too (2026-12-11: a cyber
+// refusal on one Team seat, sent on to the next account of the pool), so
+// the refusal now goes back at once unless the user set a number: Claude
+// Code then switches to its own fallback model, as on Anthropic's API.
 func refusalAsksAgain(n int) bool {
 	retries := settings.Load().RefusalRetries
-	return retries == nil || *retries < 0 || n <= *retries
+	return retries != nil && (*retries < 0 || n <= *retries)
 }
 
 // release sends a held reply after all: nobody else is left to try.

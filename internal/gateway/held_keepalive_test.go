@@ -95,6 +95,7 @@ func TestHeldThinkingKeepsTheAgentAlive(t *testing.T) {
 	b := &scripted{replies: []reply{{200, "text/event-stream", anthropicAnswer}}}
 	scriptedOn(t, "b", provider.Anthropic, b)
 	refusalGroup(t, "a/claude-opus-5-5", "b/m")
+	refusalRetries(t, -1) // every one left asked again: what the test is about
 	s := New()
 	code, body := ask(t, s, heard)
 	alive := strings.Index(body, ": keepalive")

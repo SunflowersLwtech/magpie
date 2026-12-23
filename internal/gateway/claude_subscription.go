@@ -5109,25 +5109,30 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 		// translated stream's is, or Codex hangs up at its idle timeout
 		// with only comments heard (#2316)
 		var head []Event
-		alive := false
+		alive, closed := false, true
 		for ev := range events {
 			if ev.Kind == KAlive {
-				alive = true
+				alive, closed = true, false
 				break
 			}
 			head = append(head, ev)
 			if ev.Kind != KStart && ev.Kind != KUsage {
+				closed = false
 				break
 			}
 		}
-		if n := len(head); !alive && (n == 0 || head[n-1].Kind == KError) {
+		// the events ended with nothing of the answer, its start and usage
+		// at most: its agent went (crashed, was killed, out of processes)
+		// before its reply did, which went to the client as a 200 stream
+		// with nothing in it
+		if n := len(head); !alive && (closed || head[n-1].Kind == KError) {
 			msg := name + " ended without an answer"
-			if n > 0 {
+			if n > 0 && head[n-1].Kind == KError {
 				msg = head[n-1].Text
 			}
 			abort()
 			code := 502
-			if n > 0 {
+			if n > 0 && head[n-1].Kind == KError {
 				usage.add(Usage{ErrType: head[n-1].Code, RequestID: head[n-1].RequestID})
 				code, msg = bridgeFailed(name, msg, head[n-1].Status)
 			}
@@ -5139,6 +5144,7 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 		sw := newSSEWriter(w)
 		enc := encoder(from, sw, req, usage)
 		var failed, said, stop string
+		stopped := false
 		see := func(ev Event) {
 			switch ev.Kind {
 			case KAlive:
@@ -5154,7 +5160,7 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 			case KText:
 				said += ev.Text
 			case KStop:
-				stop = ev.Stop
+				stop, stopped = ev.Stop, true
 			}
 			enc.event(ev)
 		}
@@ -5170,6 +5176,14 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 			see(ev)
 			return true
 		})
+		if failed == "" && !stopped && r.Context().Err() == nil {
+			// the events ended before the reply's stop: what the agent has
+			// is cut short, and it is told so, as an error event, not given
+			// the reply's end as if it were whole (2026-11-12 23:17Z: three
+			// Bash calls whose command was still streaming reached the
+			// agent with input {})
+			see(Event{Kind: KError, Text: name + "'s reply was cut short: it ended before its stop", Status: http.StatusBadGateway})
+		}
 		// before the reply's last event, which the agent may answer at once
 		ended(said, stop, failed == "" && r.Context().Err() == nil)
 		// an error event already ended the reply in the client's protocol
@@ -5180,16 +5194,26 @@ func relay(w http.ResponseWriter, r *http.Request, from provider.Protocol, name 
 	}
 	var col collector
 	var said, stop string
+	stopped := false
 	for ev := range events {
 		switch ev.Kind {
 		case KText:
 			said += ev.Text
 		case KStop:
-			stop = ev.Stop
+			stop, stopped = ev.Stop, true
 		}
 		col.add(ev)
 	}
-	if col.err != "" && !saidAnything(col.res.Parts) {
+	if col.err == "" && !stopped && r.Context().Err() == nil {
+		// the events ended before the reply's stop (Claude Code ended
+		// without an answer, or went in the middle of one): nothing whole
+		// to give, so a 502, never a 200 with what there was or none
+		col.err, col.errStatus = name+" ended without an answer", http.StatusBadGateway
+		if saidAnything(col.finish().Parts) {
+			col.err = name + "'s reply was cut short: it ended before its stop"
+		}
+	}
+	if col.err != "" && (!saidAnything(col.res.Parts) || !stopped) {
 		abort()
 		// a status, as in a stream, so another account can take over
 		usage.add(Usage{ErrType: col.errCode})
