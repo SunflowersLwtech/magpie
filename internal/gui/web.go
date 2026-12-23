@@ -200,6 +200,15 @@ func CheckWebKey(k string) error {
 // away, so a bookmark doesn't send anyone back to the start-up log.
 func webGuard(cookie, key string, keep time.Duration, next http.Handler) http.Handler {
 	same := func(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(key)) == 1 }
+	// what a request turned away is told to open: the link printed at the
+	// start carries a run's own key, but a MAGPIE_WEB_KEY's first 4
+	// characters alone (the banner lands in a log). The app's page has a
+	// key of its own, which a MAGPIE_WEB_KEY in its environment isn't.
+	wrongKey, noKey := "use the link it printed when it started", "open the link magpie web printed when it started: it carries the key. "
+	if k := os.Getenv("MAGPIE_WEB_KEY"); k != "" && k == key {
+		wrongKey = "open it with ?k=<MAGPIE_WEB_KEY>, as the link it printed when it started shows the key's first 4 characters alone"
+		noKey = "open magpie web with ?k=<MAGPIE_WEB_KEY>: the link it printed when it started shows the key's first 4 characters alone. "
+	}
 	signIn := func(rw http.ResponseWriter, r *http.Request, back string) {
 		// Priority=High (Chrome's): the page's host is often an address
 		// other services share on other ports, and a browser keeps a
@@ -218,7 +227,7 @@ func webGuard(cookie, key string, keep time.Duration, next http.Handler) http.Ha
 		}
 		if q := r.URL.Query(); q.Has("k") {
 			if !same(q.Get("k")) {
-				http.Error(rw, "this link's key is not this magpie web's: use the link it printed when it started", http.StatusUnauthorized)
+				http.Error(rw, "this link's key is not this magpie web's: "+wrongKey, http.StatusUnauthorized)
 				return
 			}
 			q.Del("k")
@@ -260,7 +269,7 @@ func webGuard(cookie, key string, keep time.Duration, next http.Handler) http.Ha
 			why, short = "This browser's sign-in cookie holds a key that isn't this magpie web's: the key changed after it signed in (MAGPIE_WEB_KEY changed, or a start without it made a new one).", "its cookie holds another key"
 		}
 		if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/html") {
-			http.Error(rw, "open the link magpie web printed when it started: it carries the key. "+why, http.StatusUnauthorized)
+			http.Error(rw, noKey+why, http.StatusUnauthorized)
 			return
 		}
 		log.Printf("magpie web: turned away %s from %s: %s", r.URL.Path, r.RemoteAddr, short)
