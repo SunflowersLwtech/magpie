@@ -150,6 +150,44 @@ func TestLookPathSeesAnInstallInTheSameTick(t *testing.T) {
 	}
 }
 
+// The stamp names the folders FindTool looks in after PATH too, and one of
+// them changed within lookSettle isn't settled either: Claude Code's
+// installer writes ~/.local/bin after magpie started, in the same tick as
+// the folder's change before it, and FindTool finds what it wrote.
+func TestFindToolSeesAnInstallInTheSameTickInAUserFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// PATH's folder has settled, so only ~/.local/bin's change keeps the
+	// stamp from settling
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	settled(t, dir)
+	lookWindowFor(t, 0)
+	now := time.Now()
+	oldNow := lookNow
+	lookNow = func() time.Time { return now }
+	t.Cleanup(func() { lookNow = oldNow })
+	tick := now.Truncate(time.Millisecond)
+	if err := os.Chtimes(bin, tick, tick); err != nil { // the change before
+		t.Fatal(err)
+	}
+	if p := FindTool("magpie-fake-agent"); p != "" {
+		t.Fatalf("FindTool found %q before it was installed", p)
+	}
+	want := installTool(t, bin, "magpie-fake-agent")
+	if err := os.Chtimes(bin, tick, tick); err != nil { // within the same tick
+		t.Fatal(err)
+	}
+	if p := FindTool("magpie-fake-agent"); p != want {
+		t.Fatalf("FindTool, installed in ~/.local/bin in the same tick: %q, want %q", p, want)
+	}
+}
+
 // Within the app's window an answer is kept without a stat; a changed PATH
 // is asked about at once, and so is everything after Forget (the Agents
 // page's "Look again").
